@@ -430,8 +430,8 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
     push(`<line x1="${left}" x2="${right}" y1="${base3}" y2="${base3}" stroke="${C.ink3}"/>`);
     push(`<text transform="translate(${left - 50} ${(top3 + base3) / 2}) rotate(-90)" font-size="15" fill="${C.ink2}" text-anchor="middle">mm por hora</text>`);
     const note = forecast.expected
-      ? "Barras: pronóstico de Open-Meteo (ECMWF, GFS e ICON) ajustado con lo que midió la estación cuando los modelos daban algo parecido. Solos, en Galápagos se quedan cortos."
-      : `Barras: mediana de los modelos ${forecast.source ? `de ${forecast.source}` : "ECMWF, GFS e ICON"}; línea punteada: hasta dónde llega el más lluvioso. Malla de ~25 km: no ve bien la lluvia sobre el relieve de la isla.`;
+      ? "Barras: pronóstico de Open-Meteo (ECMWF AIFS, NOAA AIGFS y Météo-France) ajustado con lo que midió la estación cuando los modelos daban algo parecido. Solos, en Galápagos se quedan cortos."
+      : `Barras: mediana de los modelos ${forecast.source ? `de ${forecast.source}` : "ECMWF AIFS, NOAA AIGFS y Météo-France"}; línea punteada: hasta dónde llega el más lluvioso. Malla de ~25 km: no ve bien la lluvia sobre el relieve de la isla.`;
     push(text(left, base3 + 52, note, { size: 12.5, fill: C.ink3 }));
   }
 

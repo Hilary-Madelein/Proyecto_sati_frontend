@@ -81,7 +81,8 @@ async function modelForecast(lat: number, lng: number, after: number): Promise<R
     start_hour: hourParam(after + HOUR_MS),
     end_hour: hourParam(after + HOURS * HOUR_MS),
   });
-  const response = await fetch(`${URL_BASE}?${params}`);
+  // Un fallo de red pasajero (DNS, conexión) no deja el popup sin pronóstico: se intenta otra vez.
+  const response = await fetch(`${URL_BASE}?${params}`).catch(() => new Promise<Response>((resolve, reject) => setTimeout(() => fetch(`${URL_BASE}?${params}`).then(resolve, reject), 3000)));
   if (!response.ok) throw new Error(`Open-Meteo respondió HTTP ${response.status}`);
   const body = (await response.json()) as { hourly?: Record<string, Array<number | null> | string[]> };
   const times = (body.hourly?.time ?? []) as string[];
@@ -93,7 +94,7 @@ async function modelForecast(lat: number, lng: number, after: number): Promise<R
   });
   const totals = series.filter((values) => values.filter(valid).length >= times.length * 0.9).map((values) => values.filter(valid).reduce((sum, mm) => sum + mm, 0));
   if (hours.length === 0 || totals.length === 0) return null;
-  return { hours, totalMm: round1(median(totals)), lowMm: round1(Math.min(...totals)), highMm: round1(Math.max(...totals)), source: "Open-Meteo (ECMWF, GFS e ICON)" };
+  return { hours, totalMm: round1(median(totals)), lowMm: round1(Math.min(...totals)), highMm: round1(Math.max(...totals)), source: "Open-Meteo (ECMWF AIFS, NOAA AIGFS y Météo-France)" };
 }
 
 /** Lo esperado: `MODEL_WEIGHT` del pronóstico y el resto de lo que midió la estación en situaciones parecidas. */
