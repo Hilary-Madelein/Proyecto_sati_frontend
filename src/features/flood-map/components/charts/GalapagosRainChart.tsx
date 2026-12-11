@@ -285,7 +285,15 @@ export function GalapagosStationDetails({
       </div>
 
       {santaCruz ? (
-        <EventStat event={station.event ?? null} />
+        <>
+          <EventStat event={station.event ?? null} />
+          {station.zone === "low" && (
+            <div>
+              <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Umbral de inundación · provisional</p>
+              <CriticalCurveChart station={station} />
+            </div>
+          )}
+        </>
       ) : (
         <div>
           <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Acumulado · ayer y hoy</p>
@@ -1022,6 +1030,83 @@ function DurationChart({ station, references }: { station: GalapagosStationRain;
         </Key>
         <Key color={COLORS.upper}>{label(upper)}</Key>
         <Key color={COLORS.durationLower}>{label(lower)}</Key>
+      </ul>
+    </>
+  );
+}
+
+/**
+ * Umbral de inundación de La Cascada (Puerto Ayora), provisional (09/12/2026): la lluvia
+ * que, en cada duración, da el caudal con que empezó la inundación del 31/10 a la 01:00
+ * (~95 m³/s). Sale de un modelo de la cuenca (número de curva e hidrograma unitario SCS,
+ * 44,2 km², retardo 2,4 h) ajustado a los caudales del HEC-HMS de Javier Plaza, con la
+ * lluvia de M0191 solo hasta el inicio de la inundación. Sin validar con un modelo de
+ * inundación; poco fiable a más de 6 h. Duración en horas → mm.
+ */
+const CRITICAL_CURVE: readonly (readonly [number, number])[] = [
+  [1, 81.7], [2, 82.3], [3, 83.1], [4, 84.4], [5, 86.1], [6, 88.0], [8, 90.8], [12, 94.8], [24, 101.4],
+];
+
+/** La lluvia del umbral para una duración (en horas), entre los puntos de la curva. */
+function criticalMm(duration: number): number {
+  const after = CRITICAL_CURVE.findIndex(([hours]) => hours >= duration);
+  if (after <= 0) return CRITICAL_CURVE[Math.max(after, 0)][1];
+  const [h0, mm0] = CRITICAL_CURVE[after - 1];
+  const [h1, mm1] = CRITICAL_CURVE[after];
+  return mm0 + ((duration - h0) / (h1 - h0)) * (mm1 - mm0);
+}
+
+/** Lo máximo que llovió en 1 a 24 horas seguidas (últimas 24 h), frente al umbral de inundación. */
+function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
+  const { height, top, right, bottom, left, hours, ticks } = DURATION;
+  const curve = Array.from({ length: hours }, (_, index) => criticalMm(index + 1));
+  const current = station.maxByDurationMm.slice(0, hours);
+  const max = Math.max(curve.at(-1)!, ...current) * 1.08;
+  const plotRight = WIDTH - right;
+  const baseline = height - bottom;
+  const x = (duration: number) => left + ((duration - 1) / (hours - 1)) * (plotRight - left);
+  const y = (mm: number) => top + (1 - mm / max) * (baseline - top);
+  const points = (values: readonly number[]) => values.map((mm, index) => `${x(index + 1)},${y(mm)}`).join(" ");
+  // La duración en que la lluvia está más cerca del umbral.
+  const closest = current.reduce<{ hours: number; share: number } | null>((best, mm, index) => {
+    const share = mm / curve[index];
+    return !best || share > best.share ? { hours: index + 1, share } : best;
+  }, null);
+  const summary = closest
+    ? `${formatMm(current[closest.hours - 1])} mm en ${closest.hours} h: ${Math.round(closest.share * 100)} % del umbral (${Math.round(curve[closest.hours - 1])} mm)`
+    : "sin dato";
+
+  return (
+    <>
+      <svg viewBox={`0 0 ${WIDTH} ${height}`} className="mt-1 w-full" role="img" aria-label={`Umbral de inundación de La Cascada: ${summary}.`}>
+        <line x1={left} x2={plotRight} y1={baseline} y2={baseline} stroke={COLORS.grid} />
+        <polyline points={points(curve)} fill="none" stroke={COLORS.upper} strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" />
+        <text x={plotRight + 3} y={y(curve.at(-1)!) + 3} fill={COLORS.upper} fontSize={9} fontWeight={600}>
+          {Math.round(curve.at(-1)!)}
+        </text>
+        {current.length > 0 && (
+          <>
+            <polyline points={points(current)} fill="none" stroke={COLORS.duration} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+            <circle cx={x(current.length)} cy={y(current.at(-1) ?? 0)} r={3} fill={COLORS.duration} />
+          </>
+        )}
+        {[1, ...ticks].map((duration) => (
+          <g key={duration}>
+            <line x1={x(duration)} x2={x(duration)} y1={baseline} y2={baseline + 3} stroke={COLORS.text} />
+            <text x={x(duration)} y={height - 5} textAnchor={duration === hours ? "end" : duration === 1 ? "start" : "middle"} fill={COLORS.text} fontSize={9}>
+              {duration} h
+            </text>
+          </g>
+        ))}
+      </svg>
+
+      <ul className="mt-1 space-y-0.5 text-[11px] text-slate-600">
+        <Key color={COLORS.duration} height={3}>
+          Ahora: <strong className="text-slate-900 tabular-nums">{summary}</strong>
+        </Key>
+        <Key color={COLORS.upper} dashed>
+          Umbral: se inunda La Cascada (sin validar)
+        </Key>
       </ul>
     </>
   );
