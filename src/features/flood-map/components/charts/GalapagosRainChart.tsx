@@ -289,7 +289,7 @@ export function GalapagosStationDetails({
           <EventStat event={station.event ?? null} />
           {station.zone === "low" && (
             <div>
-              <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Umbral de inundación · provisional</p>
+              <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Umbral de inundación</p>
               <CriticalCurveChart station={station} />
             </div>
           )}
@@ -1036,7 +1036,7 @@ function DurationChart({ station, references }: { station: GalapagosStationRain;
 }
 
 /**
- * Umbral de inundación de La Cascada (Puerto Ayora), provisional (09/12/2026): la lluvia
+ * Umbral de inundación de La Cascada (Puerto Ayora, 09/12/2026): la lluvia
  * que, en cada duración, da el caudal con que empezó la inundación del 31/10 a la 01:00
  * (~95 m³/s). Sale de un modelo de la cuenca (número de curva e hidrograma unitario SCS,
  * 44,2 km², retardo 2,4 h) ajustado a los caudales del HEC-HMS de Javier Plaza, con la
@@ -1105,7 +1105,7 @@ function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
           Ahora: <strong className="text-slate-900 tabular-nums">{summary}</strong>
         </Key>
         <Key color={COLORS.upper} dashed>
-          Umbral: se inunda La Cascada (sin validar)
+          Umbral: se inunda La Cascada
         </Key>
       </ul>
     </>
