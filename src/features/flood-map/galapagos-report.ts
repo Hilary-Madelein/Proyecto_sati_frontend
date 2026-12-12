@@ -597,17 +597,36 @@ function santaCruzReportHeight(input: GalapagosReportInput): number {
   return input.zone === "low" && input.now.some((point) => point.mm != null) ? SC_H + CRITICAL_PANEL : SC_H;
 }
 
+/** Tormenta de la parte baja: horas de 1 mm o más; termina tras 12 horas sin llover (como la alerta). */
+const STORM_MIN_MM = 1;
+const STORM_GAP_HOURS = 12;
+
+/** Dónde empezó la tormenta que sigue en la hora `index`; -1 si no hay tormenta en curso. */
+function stormStart(points: readonly { mm: number }[], index: number): number {
+  let start = -1;
+  for (let at = index, dry = 0; at >= 0 && dry < STORM_GAP_HOURS; at--) {
+    if (points[at].mm >= STORM_MIN_MM) {
+      start = at;
+      dry = 0;
+    } else dry++;
+  }
+  return start;
+}
+
 /**
- * Qué tan cerca del umbral de inundación de La Cascada va la lluvia en cada hora: para la hora que
- * termina, la mayor proporción entre la lluvia de las últimas 1 a 24 horas y la del umbral en esa duración.
+ * Qué tan cerca del umbral de inundación de La Cascada va la tormenta en la hora `index`: la mayor
+ * proporción entre la lluvia de sus últimas 1 a 24 horas y la del umbral en esa duración, sin pasar
+ * del inicio de la tormenta (no cuenta la lluvia de antes ni arranca a las 00:00).
  */
-function thresholdShare(points: readonly { mm: number }[], index: number): { share: number; hours: number; mm: number; needMm: number } {
-  let best = { share: 0, hours: 1, mm: 0, needMm: criticalMm(1) };
+function thresholdShare(points: readonly { mm: number }[], index: number): { share: number; hours: number; mm: number; needMm: number; start: number } {
+  const start = stormStart(points, index);
+  let best = { share: 0, hours: 1, mm: 0, needMm: criticalMm(1), start };
+  if (start < 0) return best;
   let mm = 0;
-  for (let hours = 1; hours <= 24 && index - hours + 1 >= 0; hours++) {
+  for (let hours = 1; hours <= 24 && index - hours + 1 >= start; hours++) {
     mm += points[index - hours + 1].mm;
     const share = mm / criticalMm(hours);
-    if (share > best.share) best = { share, hours, mm: Math.round(mm * 10) / 10, needMm: criticalMm(hours) };
+    if (share > best.share) best = { share, hours, mm: Math.round(mm * 10) / 10, needMm: criticalMm(hours), start };
   }
   return best;
 }
@@ -632,7 +651,7 @@ function criticalPanel(
   const shares = points.map((_, index) => thresholdShare(points, index));
   const shown = shares.slice(firstShown);
   const slot = (right - left) / Math.max(1, shown.length);
-  const now = shares.at(-1) ?? { share: 0, hours: 1, mm: 0, needMm: criticalMm(1) };
+  const now = shares.at(-1) ?? { share: 0, hours: 1, mm: 0, needMm: criticalMm(1), start: -1 };
   const percent = Math.round(now.share * 100);
   const color = shareColor(percent);
 
@@ -643,9 +662,9 @@ function criticalPanel(
     text(
       left,
       y0 + 104,
-      now.mm > 0
-        ? `${fmt(now.mm)} mm en las últimas ${now.hours} h; el umbral en ${now.hours} h es ${fmt(now.needMm, 0)} mm.`
-        : `Para inundar hacen falta unos ${fmt(criticalMm(1), 0)} mm en 1 a 3 h.`,
+      now.start >= 0
+        ? `Tormenta desde las ${hourOf(points[now.start].time)} del ${dayOf(points[now.start].time)}: ${fmt(now.mm)} mm en ${now.hours} h; el umbral en ${now.hours} h es ${fmt(now.needMm, 0)} mm.`
+        : `Sin tormenta en curso. Para inundar hacen falta unos ${fmt(criticalMm(1), 0)} mm en 1 a 3 h.`,
       { size: 17, fill: C.ink2 },
     ),
   );
@@ -676,6 +695,11 @@ function criticalPanel(
     }
   });
   push(`<line x1="${left}" x2="${right}" y1="${base}" y2="${base}" stroke="#bdbcb6"/>`);
+  if (now.start >= firstShown) {
+    const sx = cx(now.start - firstShown);
+    push(`<line x1="${sx}" x2="${sx}" y1="${top}" y2="${base}" stroke="${C.ink3}" stroke-width="2" stroke-dasharray="3 4"/>`);
+    push(text(sx + 8, base - 10, "Inicio de la tormenta", { size: 14, fill: C.ink2, weight: 700, halo: true }));
+  }
   (marks ?? []).forEach((mark) => {
     const index = points.slice(firstShown).findIndex((point) => point.time === mark.time);
     if (index >= 0) push(`<line x1="${cx(index)}" x2="${cx(index)}" y1="${top}" y2="${base}" stroke="${mark.color}" stroke-width="2.5" stroke-dasharray="6 5"/>`);
