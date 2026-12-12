@@ -437,7 +437,11 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
     push(text(left, base3 + 52, note, { size: 12.5, fill: C.ink3 }));
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${height}" viewBox="0 0 ${W} ${height}" font-family="${FONT}"><rect width="${W}" height="${height}" fill="${C.surface}"/>${parts.join("")}</svg>`;
+  // El umbral de inundación, debajo de todo.
+  const points = now.filter((point): point is { hour: number; accumulatedMm: number; mm: number; time: string } => point.mm != null && Boolean(point.time));
+  push(criticalPanel(points, event, input.marks, height + 30, left, right));
+  const full = height + CRITICAL_PANEL;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${full}" viewBox="0 0 ${W} ${full}" font-family="${FONT}"><rect width="${W}" height="${full}" fill="${C.surface}"/>${parts.join("")}</svg>`;
 }
 
 /**
@@ -578,8 +582,8 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
   }
 
   // Umbral de inundación de La Cascada (parte baja): dónde vamos frente a la curva.
-  const height = santaCruzReportHeight(input);
-  if (height > SC_H) push(criticalPanel(points, input.event, input.marks, SC_H - 170, left, right));
+  const height = santaCruzReportHeight();
+  push(criticalPanel(points, input.event, input.marks, SC_H - 170, left, right));
 
   // Pie
   const foot: string[] = [];
@@ -594,9 +598,9 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
 /** Alto que suma el panel del umbral de inundación. */
 const CRITICAL_PANEL = 500;
 
-/** Alto del reporte de Santa Cruz: la parte baja con dato suma el umbral de inundación. */
-function santaCruzReportHeight(input: GalapagosReportInput): number {
-  return input.zone === "low" && input.now.some((point) => point.mm != null) ? SC_H + CRITICAL_PANEL : SC_H;
+/** Alto del reporte de Santa Cruz, con el umbral de inundación. */
+function santaCruzReportHeight(): number {
+  return SC_H + CRITICAL_PANEL;
 }
 
 /** Tormenta de la parte baja: horas de 1 mm o más; termina tras 12 horas sin llover (como la alerta). */
@@ -765,7 +769,7 @@ export async function downloadGalapagosReport(input: GalapagosReportInput): Prom
     });
     const canvas = document.createElement("canvas");
     canvas.width = W * SCALE;
-    canvas.height = (input.zone ? santaCruzReportHeight(input) : input.forecast?.hours.length ? H + FORECAST_PANEL : H) * SCALE;
+    canvas.height = (input.zone ? santaCruzReportHeight() : (input.forecast?.hours.length ? H + FORECAST_PANEL : H) + CRITICAL_PANEL) * SCALE;
     canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) throw new Error("No se pudo generar la imagen");

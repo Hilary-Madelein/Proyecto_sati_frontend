@@ -287,12 +287,6 @@ export function GalapagosStationDetails({
       {santaCruz ? (
         <>
           <EventStat event={station.event ?? null} />
-          {station.zone === "low" && (
-            <div>
-              <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Umbral de inundación</p>
-              <CriticalCurveChart station={station} />
-            </div>
-          )}
         </>
       ) : (
         <div>
@@ -300,6 +294,11 @@ export function GalapagosStationDetails({
           <TwoDaySection state={state} />
         </div>
       )}
+
+      <div>
+        <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Umbral de inundación</p>
+        <CriticalCurveChart station={station} />
+      </div>
 
       {station.forecast && station.forecast.hours.length > 0 && (
         <div>
