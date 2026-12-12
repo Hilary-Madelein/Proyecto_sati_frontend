@@ -127,6 +127,8 @@ export interface GalapagosReportInput {
   mm3h?: number;
   /** Lluvia de las 24 horas antes de las últimas 3 (mm). */
   prev24hMm?: number;
+  /** Momentos que se marcan con una línea vertical en la lluvia de cada hora (para revisar un evento pasado). */
+  marks?: { time: string; label: string; color: string }[];
 }
 
 const W = 1400;
@@ -438,6 +440,27 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${height}" viewBox="0 0 ${W} ${height}" font-family="${FONT}"><rect width="${W}" height="${height}" fill="${C.surface}"/>${parts.join("")}</svg>`;
 }
 
+/**
+ * Umbral de inundación de La Cascada (Puerto Ayora, 09/12/2026): la lluvia
+ * que, en cada duración, da el caudal con que empezó la inundación del 31/10 a la 01:00
+ * (~95 m³/s). Sale de un modelo de la cuenca (número de curva e hidrograma unitario SCS,
+ * 44,2 km², retardo 2,4 h) ajustado a los caudales del HEC-HMS de Javier Plaza, con la
+ * lluvia de M0191 solo hasta el inicio de la inundación. Sin validar con un modelo de
+ * inundación; poco fiable a más de 6 h. Duración en horas → mm.
+ */
+export const CRITICAL_CURVE: readonly (readonly [number, number])[] = [
+  [1, 81.7], [2, 82.3], [3, 83.1], [4, 84.4], [5, 86.1], [6, 88.0], [8, 90.8], [12, 94.8], [24, 101.4],
+];
+
+/** La lluvia del umbral para una duración (en horas), entre los puntos de la curva. */
+export function criticalMm(duration: number): number {
+  const after = CRITICAL_CURVE.findIndex(([hours]) => hours >= duration);
+  if (after <= 0) return CRITICAL_CURVE[Math.max(after, 0)][1];
+  const [h0, mm0] = CRITICAL_CURVE[after - 1];
+  const [h1, mm1] = CRITICAL_CURVE[after];
+  return mm0 + ((duration - h0) / (h1 - h0)) * (mm1 - mm0);
+}
+
 /** Alto del reporte de Santa Cruz (sin límites de M0191: la lluvia en 3 horas y el evento). */
 const SC_H = 1000;
 /** Los cortes de la lluvia en 3 horas que deciden el nivel (como en el backend). */
@@ -450,10 +473,10 @@ const SC_LINES: Record<"low" | "high", { mm: number; label: string; color: strin
   low: [{ mm: 70, label: "roja", color: "#dc2626" }],
 };
 const SC_LEVELS = {
-  normal: { label: "Verde", color: "#2e7d32" },
-  notice: { label: "Alerta amarilla", color: "#ca8a04" },
-  alarm: { label: "Alerta naranja", color: "#ea580c" },
-  extreme: { label: "Alerta roja", color: "#dc2626" },
+  normal: { label: "Verde", color: "#2e7d32", action: "Normal" },
+  notice: { label: "Alerta amarilla", color: "#ca8a04", action: "Prepararse" },
+  alarm: { label: "Alerta naranja", color: "#ea580c", action: "Alistarse para salir" },
+  extreme: { label: "Alerta roja", color: "#dc2626", action: "Evacuar" },
 } as const;
 /** Parte alta: suelo mojado desde esta lluvia en las 24 horas previas (mm). */
 const SC_WET_MM = 80;
@@ -494,6 +517,7 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
   push(`<rect x="0" y="0" width="${W}" height="12" fill="${level.color}"/>`);
   push(text(left, 62, `${input.island.toUpperCase()} · ${(input.name ?? input.code).toUpperCase()}`, { size: 17, fill: C.ink3, weight: 700 }));
   push(text(left, 122, `${level.label} · ${fmt(mm3h)} mm en 3 horas`, { size: 46, fill: level.color, weight: 800 }));
+  push(text(W - 70, 122, level.action, { size: 24, fill: level.color, weight: 800, anchor: "end" }));
   const downloaded = input.downloadedAt ? ` · descargado a las ${pad(new Date(input.downloadedAt.getTime() - RECORD_OFFSET_MS).getUTCHours())}:${pad(new Date(input.downloadedAt.getTime() - RECORD_OFFSET_MS).getUTCMinutes())}` : "";
   push(text(left, 160, last ? `Dato de las ${hourOf(last.time)} del ${dayOf(last.time)} (hora del continente)${downloaded}` : "Sin dato", { size: 17, fill: C.ink2 }));
 
@@ -538,20 +562,125 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
   const path = shownSums.map((mm, index) => `${index === 0 ? "M" : "L"}${(left + (index + 0.5) * slot).toFixed(1)},${y(mm).toFixed(1)}`).join(" ");
   push(`<path d="${path}" fill="none" stroke="${C.now}" stroke-width="4" stroke-linejoin="round"/>`);
   push(`<line x1="${left}" x2="${right}" y1="${base}" y2="${base}" stroke="#bdbcb6"/>`);
+  (input.marks ?? []).forEach((mark, order) => {
+    const index = shown.findIndex((point) => point.time === mark.time);
+    if (index < 0) return;
+    const mx = left + (index + 0.5) * slot;
+    push(`<line x1="${mx}" x2="${mx}" y1="${top - 10 + order * 24}" y2="${base}" stroke="${mark.color}" stroke-width="2.5" stroke-dasharray="6 5"/>`);
+    push(text(mx - 8, top + 4 + order * 24, mark.label, { size: 15, fill: mark.color, weight: 700, anchor: "end", halo: true }));
+  });
   if (last) {
     const lx = left + (shown.length - 0.5) * slot;
     push(`<circle cx="${lx}" cy="${y(mm3h)}" r="7" fill="${C.now}" stroke="${C.surface}" stroke-width="2.5"/>`);
     push(text(lx, y(mm3h) + 30, `${fmt(mm3h)} mm`, { size: 16, fill: C.ink, weight: 800, anchor: "middle", halo: true }));
   }
 
+  // Umbral de inundación de La Cascada (parte baja): dónde vamos frente a la curva.
+  const height = santaCruzReportHeight(input);
+  if (height > SC_H) push(criticalPanel(points, points.length - shown.length, input.marks, SC_H - 170, left, right));
+
   // Pie
   const foot: string[] = [];
   if (input.sea) foot.push(`Mar: ${formatSeaLevel(input.sea.levelM)} respecto de su nivel medio (dato; no cambia la alerta).`);
   if (input.forecast?.hours.length) foot.push(`Pronóstico próximas 24 h: ${fmt(input.forecast.expected?.mm ?? input.forecast.totalMm)} mm.`);
-  push(text(left, 850, foot.join("   "), { size: 16, fill: C.ink2 }));
-  push(text(left, 900, `Fuente: ${input.network ?? "INAMHI"} · SATI. Horas de Ecuador continental (en Galápagos, una hora menos).`, { size: 13.5, fill: C.ink3 }));
+  push(text(left, height - 150, foot.join("   "), { size: 16, fill: C.ink2 }));
+  push(text(left, height - 100, `Fuente: ${input.network ?? "INAMHI"} · SATI. Horas de Ecuador continental (en Galápagos, una hora menos).`, { size: 13.5, fill: C.ink3 }));
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${SC_H}" viewBox="0 0 ${W} ${SC_H}" font-family="${FONT}"><rect width="${W}" height="${SC_H}" fill="${C.surface}"/>${parts.join("")}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${height}" viewBox="0 0 ${W} ${height}" font-family="${FONT}"><rect width="${W}" height="${height}" fill="${C.surface}"/>${parts.join("")}</svg>`;
+}
+
+/** Alto que suma el panel del umbral de inundación. */
+const CRITICAL_PANEL = 500;
+
+/** Alto del reporte de Santa Cruz: la parte baja con dato suma el umbral de inundación. */
+function santaCruzReportHeight(input: GalapagosReportInput): number {
+  return input.zone === "low" && input.now.some((point) => point.mm != null) ? SC_H + CRITICAL_PANEL : SC_H;
+}
+
+/**
+ * Qué tan cerca del umbral de inundación de La Cascada va la lluvia en cada hora: para la hora que
+ * termina, la mayor proporción entre la lluvia de las últimas 1 a 24 horas y la del umbral en esa duración.
+ */
+function thresholdShare(points: readonly { mm: number }[], index: number): { share: number; hours: number; mm: number; needMm: number } {
+  let best = { share: 0, hours: 1, mm: 0, needMm: criticalMm(1) };
+  let mm = 0;
+  for (let hours = 1; hours <= 24 && index - hours + 1 >= 0; hours++) {
+    mm += points[index - hours + 1].mm;
+    const share = mm / criticalMm(hours);
+    if (share > best.share) best = { share, hours, mm: Math.round(mm * 10) / 10, needMm: criticalMm(hours) };
+  }
+  return best;
+}
+
+/** Color de lo cerca que va del umbral. */
+const shareColor = (percent: number) => (percent >= 100 ? "#dc2626" : percent >= 60 ? "#ea580c" : percent >= 30 ? "#ca8a04" : "#2e7d32");
+
+/**
+ * El umbral de inundación de La Cascada sobre las mismas horas que la lluvia de arriba: cuánto del
+ * umbral se lleva en cada hora (100 % = se inunda) y dónde vamos ahora.
+ */
+function criticalPanel(
+  points: readonly { mm: number; time: string }[],
+  firstShown: number,
+  marks: GalapagosReportInput["marks"],
+  y0: number,
+  left: number,
+  right: number,
+): string {
+  const parts: string[] = [];
+  const push = (part: string) => parts.push(part);
+  const shares = points.map((_, index) => thresholdShare(points, index));
+  const shown = shares.slice(firstShown);
+  const slot = (right - left) / Math.max(1, shown.length);
+  const now = shares.at(-1) ?? { share: 0, hours: 1, mm: 0, needMm: criticalMm(1) };
+  const percent = Math.round(now.share * 100);
+  const color = shareColor(percent);
+
+  push(`<line x1="${left}" x2="${right + 80}" y1="${y0 - 20}" y2="${y0 - 20}" stroke="${C.grid}" stroke-width="2"/>`);
+  push(text(left, y0 + 20, "Umbral de inundación de La Cascada", { size: 22, fill: C.ink, weight: 700 }));
+  push(text(left, y0 + 72, percent >= 100 ? `Sobre el umbral: ${percent} %` : `Vamos en ${percent} % del umbral`, { size: 40, fill: color, weight: 800 }));
+  push(
+    text(
+      left,
+      y0 + 104,
+      now.mm > 0
+        ? `${fmt(now.mm)} mm en las últimas ${now.hours} h; el umbral en ${now.hours} h es ${fmt(now.needMm, 0)} mm.`
+        : `Para inundar hacen falta unos ${fmt(criticalMm(1), 0)} mm en 1 a 3 h.`,
+      { size: 17, fill: C.ink2 },
+    ),
+  );
+
+  const top = y0 + 150;
+  const base = y0 + 400;
+  const max = Math.max(120, ...shown.map((item) => item.share * 100)) * 1.1;
+  const y = (value: number) => base - (value / max) * (base - top);
+  const cx = (index: number) => left + (index + 0.5) * slot;
+  for (const value of [0, 50, 100, 150, 200, 250, 300].filter((item) => item <= max)) {
+    push(`<line x1="${left}" x2="${right}" y1="${y(value)}" y2="${y(value)}" stroke="${C.grid}"/>`);
+    push(text(left - 10, y(value) + 5, `${value} %`, { size: 13, fill: C.ink3, anchor: "end" }));
+  }
+  push(`<rect x="${left}" y="${top}" width="${right - left}" height="${y(100) - top}" fill="${C.upper}" fill-opacity="0.07"/>`);
+  push(`<line x1="${left}" x2="${right}" y1="${y(100)}" y2="${y(100)}" stroke="${C.upper}" stroke-width="3" stroke-dasharray="10 6"/>`);
+  push(text(right + 10, y(100) + 6, "Se inunda", { size: 15, fill: C.upper, weight: 700 }));
+  if (shown.some((item) => item.mm > 0)) {
+    push(`<path d="${shown.map((item, index) => `${index === 0 ? "M" : "L"}${cx(index).toFixed(1)},${y(item.share * 100).toFixed(1)}`).join(" ")}" fill="none" stroke="${C.now}" stroke-width="4" stroke-linejoin="round"/>`);
+    const lx = cx(shown.length - 1);
+    push(`<circle cx="${lx}" cy="${y(percent)}" r="8" fill="${color}" stroke="${C.surface}" stroke-width="2.5"/>`);
+    push(text(lx, y(percent) + (percent > max * 0.8 ? 32 : -16), `${percent} %`, { size: 16, fill: C.ink, weight: 800, anchor: "middle", halo: true }));
+  }
+  points.slice(firstShown).forEach((point, index) => {
+    const date = new Date(Date.parse(point.time) - RECORD_OFFSET_MS);
+    if (date.getUTCHours() % 3 === 0) {
+      push(text(cx(index), base + 24, hourOf(point.time), { size: 13.5, fill: C.ink2, anchor: "middle" }));
+      if (date.getUTCHours() === 0 || index < 3) push(text(cx(index), base + 44, dayOf(point.time), { size: 13, fill: C.ink3, anchor: "middle", weight: 700 }));
+    }
+  });
+  push(`<line x1="${left}" x2="${right}" y1="${base}" y2="${base}" stroke="#bdbcb6"/>`);
+  (marks ?? []).forEach((mark) => {
+    const index = points.slice(firstShown).findIndex((point) => point.time === mark.time);
+    if (index >= 0) push(`<line x1="${cx(index)}" x2="${cx(index)}" y1="${top}" y2="${base}" stroke="${mark.color}" stroke-width="2.5" stroke-dasharray="6 5"/>`);
+  });
+  return parts.join("");
 }
 
 /** Nombre del archivo: reporte_santa_cruz_20261114_0900.png. */
@@ -575,7 +704,7 @@ export async function downloadGalapagosReport(input: GalapagosReportInput): Prom
     });
     const canvas = document.createElement("canvas");
     canvas.width = W * SCALE;
-    canvas.height = (input.zone ? SC_H : input.forecast?.hours.length ? H + FORECAST_PANEL : H) * SCALE;
+    canvas.height = (input.zone ? santaCruzReportHeight(input) : input.forecast?.hours.length ? H + FORECAST_PANEL : H) * SCALE;
     canvas.getContext("2d")!.drawImage(image, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob) throw new Error("No se pudo generar la imagen");

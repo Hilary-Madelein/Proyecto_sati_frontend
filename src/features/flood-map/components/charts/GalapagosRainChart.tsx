@@ -6,7 +6,7 @@ import { formatHour } from "@/lib/format";
 import { satiClientGet } from "@/lib/api/sati-client";
 import { STATION_HOURLY_BAR_COLOR } from "../../constants";
 import { stationForecast } from "../../galapagos-forecast";
-import { SCENARIO_LABELS, downloadGalapagosReport, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
+import { SCENARIO_LABELS, criticalMm, downloadGalapagosReport, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
 import type { WeatherStationHour } from "../../types";
 
 /**
@@ -1033,27 +1033,6 @@ function DurationChart({ station, references }: { station: GalapagosStationRain;
       </ul>
     </>
   );
-}
-
-/**
- * Umbral de inundación de La Cascada (Puerto Ayora, 09/12/2026): la lluvia
- * que, en cada duración, da el caudal con que empezó la inundación del 31/10 a la 01:00
- * (~95 m³/s). Sale de un modelo de la cuenca (número de curva e hidrograma unitario SCS,
- * 44,2 km², retardo 2,4 h) ajustado a los caudales del HEC-HMS de Javier Plaza, con la
- * lluvia de M0191 solo hasta el inicio de la inundación. Sin validar con un modelo de
- * inundación; poco fiable a más de 6 h. Duración en horas → mm.
- */
-const CRITICAL_CURVE: readonly (readonly [number, number])[] = [
-  [1, 81.7], [2, 82.3], [3, 83.1], [4, 84.4], [5, 86.1], [6, 88.0], [8, 90.8], [12, 94.8], [24, 101.4],
-];
-
-/** La lluvia del umbral para una duración (en horas), entre los puntos de la curva. */
-function criticalMm(duration: number): number {
-  const after = CRITICAL_CURVE.findIndex(([hours]) => hours >= duration);
-  if (after <= 0) return CRITICAL_CURVE[Math.max(after, 0)][1];
-  const [h0, mm0] = CRITICAL_CURVE[after - 1];
-  const [h1, mm1] = CRITICAL_CURVE[after];
-  return mm0 + ((duration - h0) / (h1 - h0)) * (mm1 - mm0);
 }
 
 /** Lo máximo que llovió en 1 a 24 horas seguidas (últimas 24 h), frente al umbral de inundación. */
