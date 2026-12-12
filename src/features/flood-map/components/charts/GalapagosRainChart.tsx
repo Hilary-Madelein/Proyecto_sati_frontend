@@ -6,7 +6,7 @@ import { formatHour } from "@/lib/format";
 import { satiClientGet } from "@/lib/api/sati-client";
 import { STATION_HOURLY_BAR_COLOR } from "../../constants";
 import { stationForecast } from "../../galapagos-forecast";
-import { SCENARIO_LABELS, criticalMm, downloadGalapagosReport, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
+import { SCENARIO_LABELS, criticalMm, downloadGalapagosReport, stormHourTime, stormMass, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
 import type { WeatherStationHour } from "../../types";
 
 /**
@@ -1035,45 +1035,43 @@ function DurationChart({ station, references }: { station: GalapagosStationRain;
   );
 }
 
-/** Lo máximo que llovió en 1 a 24 horas seguidas (últimas 24 h), frente al umbral de inundación. */
+/**
+ * El umbral de inundación de La Cascada como curva masa: lo acumulado desde el inicio de la tormenta
+ * (azul) frente a la curva de umbral (rojo), en horas desde ese inicio. Cuando el azul cruza el rojo, se inunda.
+ */
 function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
-  const { height, top, right, bottom, left, hours, ticks } = DURATION;
-  const curve = Array.from({ length: hours }, (_, index) => criticalMm(index + 1));
-  const current = station.maxByDurationMm.slice(0, hours);
-  const max = Math.max(curve.at(-1)!, ...current) * 1.08;
+  const { height, top, right, bottom, left } = DURATION;
+  const points = (station.twoDays ?? []).filter((point): point is { hour: number; accumulatedMm: number; mm: number; time: string } => point.mm != null && Boolean(point.time));
+  const storm = stormMass(points, station.event);
+  const hours = storm?.mass.length ?? 0;
+  const span = Math.max(24, Math.ceil((hours + 1) / 6) * 6);
+  const max = Math.max(criticalMm(span), ...(storm?.mass ?? [])) * 1.12;
   const plotRight = WIDTH - right;
   const baseline = height - bottom;
-  const x = (duration: number) => left + ((duration - 1) / (hours - 1)) * (plotRight - left);
+  const x = (hour: number) => left + (hour / span) * (plotRight - left);
   const y = (mm: number) => top + (1 - mm / max) * (baseline - top);
-  const points = (values: readonly number[]) => values.map((mm, index) => `${x(index + 1)},${y(mm)}`).join(" ");
-  // La duración en que la lluvia está más cerca del umbral.
-  const closest = current.reduce<{ hours: number; share: number } | null>((best, mm, index) => {
-    const share = mm / curve[index];
-    return !best || share > best.share ? { hours: index + 1, share } : best;
-  }, null);
-  const summary = closest
-    ? `${formatMm(current[closest.hours - 1])} mm en ${closest.hours} h: ${Math.round(closest.share * 100)} % del umbral (${Math.round(curve[closest.hours - 1])} mm)`
-    : "sin dato";
+  const curve = [`${x(0)},${y(0)}`, ...Array.from({ length: span }, (_, index) => `${x(index + 1)},${y(criticalMm(index + 1))}`)].join(" ");
+  const percent = storm ? Math.round(storm.share * 100) : 0;
+  const ticks = span > 36 ? [0, 12, 24, 36, 48].filter((hour) => hour <= span) : [0, 6, 12, 18, 24, 30, 36].filter((hour) => hour <= span);
+  const cross = storm?.crossHour ? stormHourTime(storm, storm.crossHour) : null;
 
   return (
     <>
-      <svg viewBox={`0 0 ${WIDTH} ${height}`} className="mt-1 w-full" role="img" aria-label={`Umbral de inundación de La Cascada: ${summary}.`}>
+      <svg viewBox={`0 0 ${WIDTH} ${height}`} className="mt-1 w-full" role="img" aria-label={`Umbral de inundación de La Cascada: ${percent} %.`}>
         <line x1={left} x2={plotRight} y1={baseline} y2={baseline} stroke={COLORS.grid} />
-        <polyline points={points(curve)} fill="none" stroke={COLORS.upper} strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" />
-        <text x={plotRight + 3} y={y(curve.at(-1)!) + 3} fill={COLORS.upper} fontSize={9} fontWeight={600}>
-          {Math.round(curve.at(-1)!)}
-        </text>
-        {current.length > 0 && (
+        <polyline points={curve} fill="none" stroke={COLORS.upper} strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" />
+        {storm && (
           <>
-            <polyline points={points(current)} fill="none" stroke={COLORS.duration} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
-            <circle cx={x(current.length)} cy={y(current.at(-1) ?? 0)} r={3} fill={COLORS.duration} />
+            <polyline points={[`${x(0)},${y(0)}`, ...storm.mass.map((mm, index) => `${x(index + 1)},${y(mm)}`)].join(" ")} fill="none" stroke={COLORS.duration} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+            {storm.crossHour && <circle cx={x(storm.crossHour)} cy={y(storm.mass[storm.crossHour - 1])} r={3.5} fill={COLORS.upper} stroke="white" strokeWidth={1} />}
+            <circle cx={x(hours)} cy={y(storm.mass.at(-1) ?? 0)} r={3} fill={COLORS.duration} />
           </>
         )}
-        {[1, ...ticks].map((duration) => (
-          <g key={duration}>
-            <line x1={x(duration)} x2={x(duration)} y1={baseline} y2={baseline + 3} stroke={COLORS.text} />
-            <text x={x(duration)} y={height - 5} textAnchor={duration === hours ? "end" : duration === 1 ? "start" : "middle"} fill={COLORS.text} fontSize={9}>
-              {duration} h
+        {ticks.map((hour) => (
+          <g key={hour}>
+            <line x1={x(hour)} x2={x(hour)} y1={baseline} y2={baseline + 3} stroke={COLORS.text} />
+            <text x={x(hour)} y={height - 5} textAnchor={hour === 0 ? "start" : hour === span ? "end" : "middle"} fill={COLORS.text} fontSize={9}>
+              {hour} h
             </text>
           </g>
         ))}
@@ -1081,10 +1079,16 @@ function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
 
       <ul className="mt-1 space-y-0.5 text-[11px] text-slate-600">
         <Key color={COLORS.duration} height={3}>
-          Ahora: <strong className="text-slate-900 tabular-nums">{summary}</strong>
+          {storm ? (
+            <>
+              Tormenta desde las {recordHourLabel(storm.startTime)}: <strong className="text-slate-900 tabular-nums">{formatMm(storm.mass.at(-1) ?? 0)} mm, {percent} % del umbral</strong>
+            </>
+          ) : (
+            "Sin tormenta en curso"
+          )}
         </Key>
         <Key color={COLORS.upper} dashed>
-          Umbral: se inunda La Cascada
+          {cross ? <strong className="text-red-700">Cruzó el umbral a las {recordHourLabel(cross)}</strong> : "Umbral: si el azul lo cruza, se inunda La Cascada"}
         </Key>
       </ul>
     </>

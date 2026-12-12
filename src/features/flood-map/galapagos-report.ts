@@ -455,7 +455,9 @@ export const CRITICAL_CURVE: readonly (readonly [number, number])[] = [
 /** La lluvia del umbral para una duración (en horas), entre los puntos de la curva. */
 export function criticalMm(duration: number): number {
   const after = CRITICAL_CURVE.findIndex(([hours]) => hours >= duration);
-  if (after <= 0) return CRITICAL_CURVE[Math.max(after, 0)][1];
+  // Pasadas las 24 horas, se queda en el último valor.
+  if (after < 0) return CRITICAL_CURVE[CRITICAL_CURVE.length - 1][1];
+  if (after === 0) return CRITICAL_CURVE[0][1];
   const [h0, mm0] = CRITICAL_CURVE[after - 1];
   const [h1, mm1] = CRITICAL_CURVE[after];
   return mm0 + ((duration - h0) / (h1 - h0)) * (mm1 - mm0);
@@ -577,7 +579,7 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
 
   // Umbral de inundación de La Cascada (parte baja): dónde vamos frente a la curva.
   const height = santaCruzReportHeight(input);
-  if (height > SC_H) push(criticalPanel(points, points.length - shown.length, input.marks, SC_H - 170, left, right));
+  if (height > SC_H) push(criticalPanel(points, input.event, input.marks, SC_H - 170, left, right));
 
   // Pie
   const foot: string[] = [];
@@ -613,57 +615,82 @@ function stormStart(points: readonly { mm: number }[], index: number): number {
   return start;
 }
 
-/**
- * Qué tan cerca del umbral de inundación de La Cascada va la tormenta en la hora `index`: la mayor
- * proporción entre la lluvia de sus últimas 1 a 24 horas y la del umbral en esa duración, sin pasar
- * del inicio de la tormenta (no cuenta la lluvia de antes ni arranca a las 00:00).
- */
-function thresholdShare(points: readonly { mm: number }[], index: number): { share: number; hours: number; mm: number; needMm: number; start: number } {
-  const start = stormStart(points, index);
-  let best = { share: 0, hours: 1, mm: 0, needMm: criticalMm(1), start };
-  if (start < 0) return best;
-  let mm = 0;
-  for (let hours = 1; hours <= 24 && index - hours + 1 >= start; hours++) {
-    mm += points[index - hours + 1].mm;
-    const share = mm / criticalMm(hours);
-    if (share > best.share) best = { share, hours, mm: Math.round(mm * 10) / 10, needMm: criticalMm(hours), start };
-  }
-  return best;
+/** La tormenta en curso frente al umbral, como curva masa: lo acumulado desde su inicio, hora a hora. */
+export interface StormMass {
+  /** Primera hora de la tormenta (ISO 8601). */
+  startTime: string;
+  /** Índice en los puntos de la primera hora de la tormenta; negativo si empezó antes del primer punto. */
+  startIndex: number;
+  /** Lluvia acumulada desde el inicio al final de cada hora (la primera es la hora 1). */
+  mass: number[];
+  /** Hora (desde el inicio, 1…) en que lo acumulado pasó el umbral; null si no lo pasó. */
+  crossHour: number | null;
+  /** Lo acumulado ahora entre el umbral en esas horas. */
+  share: number;
 }
+
+/**
+ * La curva masa de la tormenta en curso: desde su primera hora de 1 mm o más, no desde las 00:00.
+ * Manda el evento que calcula el servidor (mismo corte: 12 horas secas en la parte baja), que ve más
+ * atrás que los puntos: si la tormenta empezó antes del primer punto, lo que cayó antes
+ * (`carriedMm`) entra repartido en esas horas. Sin evento, se busca el inicio en los puntos.
+ * Se inunda cuando cruza la curva de umbral. null si no hay tormenta en curso.
+ */
+export function stormMass(points: readonly { mm: number; time: string }[], event?: RainEvent | null): StormMass | null {
+  if (points.length === 0 || event?.ended || event === null) return null;
+  let startIndex: number;
+  let before: number[] = [];
+  if (event) {
+    const first = Date.parse(points[0].time);
+    const begin = Date.parse(event.start);
+    if (begin < first) {
+      const missing = Math.round((first - begin) / 3_600_000);
+      before = Array.from({ length: missing }, (_, index) => (event.carriedMm * (index + 1)) / missing);
+      startIndex = -missing;
+    } else startIndex = points.findIndex((point) => Date.parse(point.time) >= begin);
+    if (startIndex === -1 && before.length === 0) return null;
+  } else {
+    startIndex = stormStart(points, points.length - 1);
+    if (startIndex < 0) return null;
+  }
+  const mass = [...before];
+  let total = before.at(-1) ?? 0;
+  for (const point of points.slice(Math.max(0, startIndex))) mass.push((total += point.mm));
+  const rounded = mass.map((mm) => Math.round(mm * 10) / 10);
+  const cross = rounded.findIndex((mm, index) => mm >= criticalMm(index + 1));
+  const startTime = new Date(Date.parse(points[0].time) + startIndex * 3_600_000).toISOString();
+  return { startTime, startIndex, mass: rounded, crossHour: cross < 0 ? null : cross + 1, share: total / criticalMm(rounded.length) };
+}
+
+/** La hora (ISO 8601) de una hora de la tormenta, contando desde 1. */
+export const stormHourTime = (storm: StormMass, hour: number) => new Date(Date.parse(storm.startTime) + (hour - 1) * 3_600_000).toISOString();
 
 /** Color de lo cerca que va del umbral. */
 const shareColor = (percent: number) => (percent >= 100 ? "#dc2626" : percent >= 60 ? "#ea580c" : percent >= 30 ? "#ca8a04" : "#2e7d32");
 
 /**
- * El umbral de inundación de La Cascada sobre las mismas horas que la lluvia de arriba: cuánto del
- * umbral se lleva en cada hora (100 % = se inunda) y dónde vamos ahora.
+ * El umbral de inundación de La Cascada como en el modelo de umbrales: la curva de umbral (rojo) y lo
+ * acumulado desde el inicio de la tormenta (azul), en horas desde ese inicio. Cuando el azul cruza el
+ * rojo, se inunda.
  */
-function criticalPanel(
-  points: readonly { mm: number; time: string }[],
-  firstShown: number,
-  marks: GalapagosReportInput["marks"],
-  y0: number,
-  left: number,
-  right: number,
-): string {
+function criticalPanel(points: readonly { mm: number; time: string }[], event: RainEvent | null | undefined, marks: GalapagosReportInput["marks"], y0: number, left: number, right: number): string {
   const parts: string[] = [];
   const push = (part: string) => parts.push(part);
-  const shares = points.map((_, index) => thresholdShare(points, index));
-  const shown = shares.slice(firstShown);
-  const slot = (right - left) / Math.max(1, shown.length);
-  const now = shares.at(-1) ?? { share: 0, hours: 1, mm: 0, needMm: criticalMm(1), start: -1 };
-  const percent = Math.round(now.share * 100);
+  const storm = stormMass(points, event);
+  const percent = storm ? Math.round(storm.share * 100) : 0;
   const color = shareColor(percent);
 
   push(`<line x1="${left}" x2="${right + 80}" y1="${y0 - 20}" y2="${y0 - 20}" stroke="${C.grid}" stroke-width="2"/>`);
   push(text(left, y0 + 20, "Umbral de inundación de La Cascada", { size: 22, fill: C.ink, weight: 700 }));
   push(text(left, y0 + 72, percent >= 100 ? `Sobre el umbral: ${percent} %` : `Vamos en ${percent} % del umbral`, { size: 40, fill: color, weight: 800 }));
+  const hours = storm?.mass.length ?? 0;
+  const since = storm ? `${hourOf(storm.startTime)} del ${dayOf(storm.startTime)}` : "";
   push(
     text(
       left,
       y0 + 104,
-      now.start >= 0
-        ? `Tormenta desde las ${hourOf(points[now.start].time)} del ${dayOf(points[now.start].time)}: ${fmt(now.mm)} mm en ${now.hours} h; el umbral en ${now.hours} h es ${fmt(now.needMm, 0)} mm.`
+      storm
+        ? `Tormenta desde las ${since}: ${fmt(storm.mass.at(-1)!)} mm en ${hours} h; el umbral en ${hours} h es ${fmt(criticalMm(hours), 0)} mm.`
         : `Sin tormenta en curso. Para inundar hacen falta unos ${fmt(criticalMm(1), 0)} mm en 1 a 3 h.`,
       { size: 17, fill: C.ink2 },
     ),
@@ -671,39 +698,49 @@ function criticalPanel(
 
   const top = y0 + 150;
   const base = y0 + 400;
-  const max = Math.max(120, ...shown.map((item) => item.share * 100)) * 1.1;
-  const y = (value: number) => base - (value / max) * (base - top);
-  const cx = (index: number) => left + (index + 0.5) * slot;
-  for (const value of [0, 50, 100, 150, 200, 250, 300].filter((item) => item <= max)) {
-    push(`<line x1="${left}" x2="${right}" y1="${y(value)}" y2="${y(value)}" stroke="${C.grid}"/>`);
-    push(text(left - 10, y(value) + 5, `${value} %`, { size: 13, fill: C.ink3, anchor: "end" }));
+  const span = Math.max(24, Math.ceil((hours + 1) / 6) * 6);
+  const max = Math.max(150, ...(storm?.mass ?? [])) * 1.1;
+  const { step } = axis(max / 1.12);
+  const x = (hour: number) => left + (hour / span) * (right - left);
+  const y = (mm: number) => base - (mm / max) * (base - top);
+  for (let mm = 0; mm <= max; mm += step) {
+    push(`<line x1="${left}" x2="${right}" y1="${y(mm)}" y2="${y(mm)}" stroke="${C.grid}"/>`);
+    push(text(left - 10, y(mm) + 5, fmt(mm, 0), { size: 13, fill: C.ink3, anchor: "end" }));
   }
-  push(`<rect x="${left}" y="${top}" width="${right - left}" height="${y(100) - top}" fill="${C.upper}" fill-opacity="0.07"/>`);
-  push(`<line x1="${left}" x2="${right}" y1="${y(100)}" y2="${y(100)}" stroke="${C.upper}" stroke-width="3" stroke-dasharray="10 6"/>`);
-  push(text(right + 10, y(100) + 6, "Se inunda", { size: 15, fill: C.upper, weight: 700 }));
-  if (shown.some((item) => item.mm > 0)) {
-    push(`<path d="${shown.map((item, index) => `${index === 0 ? "M" : "L"}${cx(index).toFixed(1)},${y(item.share * 100).toFixed(1)}`).join(" ")}" fill="none" stroke="${C.now}" stroke-width="4" stroke-linejoin="round"/>`);
-    const lx = cx(shown.length - 1);
-    push(`<circle cx="${lx}" cy="${y(percent)}" r="8" fill="${color}" stroke="${C.surface}" stroke-width="2.5"/>`);
-    push(text(lx, y(percent) + (percent > max * 0.8 ? 32 : -16), `${percent} %`, { size: 16, fill: C.ink, weight: 800, anchor: "middle", halo: true }));
+  for (let hour = 0; hour <= span; hour += span > 36 ? 12 : 6) {
+    push(`<line x1="${x(hour)}" x2="${x(hour)}" y1="${base}" y2="${base + 5}" stroke="${C.ink3}"/>`);
+    push(text(x(hour), base + 24, `${hour} h`, { size: 13.5, fill: C.ink2, anchor: "middle" }));
   }
-  points.slice(firstShown).forEach((point, index) => {
-    const date = new Date(Date.parse(point.time) - RECORD_OFFSET_MS);
-    if (date.getUTCHours() % 3 === 0) {
-      push(text(cx(index), base + 24, hourOf(point.time), { size: 13.5, fill: C.ink2, anchor: "middle" }));
-      if (date.getUTCHours() === 0 || index < 3) push(text(cx(index), base + 44, dayOf(point.time), { size: 13, fill: C.ink3, anchor: "middle", weight: 700 }));
-    }
-  });
   push(`<line x1="${left}" x2="${right}" y1="${base}" y2="${base}" stroke="#bdbcb6"/>`);
-  if (now.start >= firstShown) {
-    const sx = cx(now.start - firstShown);
-    push(`<line x1="${sx}" x2="${sx}" y1="${top}" y2="${base}" stroke="${C.ink3}" stroke-width="2" stroke-dasharray="3 4"/>`);
-    push(text(sx + 8, base - 10, "Inicio de la tormenta", { size: 14, fill: C.ink2, weight: 700, halo: true }));
+  push(text((left + right) / 2, base + 50, storm ? `Horas desde el inicio de la tormenta (${since})` : "Horas desde el inicio de la tormenta", { size: 14, fill: C.ink3, anchor: "middle" }));
+  push(`<text transform="translate(${left - 50} ${(top + base) / 2}) rotate(-90)" font-size="15" fill="${C.ink2}" text-anchor="middle">mm acumulados</text>`);
+
+  // La curva de umbral, desde cero.
+  const curve = [`M${x(0)},${y(0)}`, ...Array.from({ length: span }, (_, index) => `L${x(index + 1).toFixed(1)},${y(criticalMm(index + 1)).toFixed(1)}`)].join(" ");
+  push(`<path d="${curve}" fill="none" stroke="${C.upper}" stroke-width="3" stroke-dasharray="10 6"/>`);
+  push(text(x(1) + 10, y(criticalMm(1)) - 12, "Curva de umbral", { size: 15, fill: C.upper, weight: 700, halo: true }));
+
+  if (storm) {
+    (marks ?? []).forEach((mark) => {
+      const index = points.findIndex((point) => point.time === mark.time) - storm.startIndex + 1;
+      if (index < 1 || index > span) return;
+      push(`<line x1="${x(index)}" x2="${x(index)}" y1="${top}" y2="${base}" stroke="${mark.color}" stroke-width="2.5" stroke-dasharray="6 5"/>`);
+    });
+    const mass = [`M${x(0)},${y(0)}`, ...storm.mass.map((mm, index) => `L${x(index + 1).toFixed(1)},${y(mm).toFixed(1)}`)].join(" ");
+    push(`<path d="${mass}" fill="none" stroke="#1d4ed8" stroke-width="4" stroke-linejoin="round"/>`);
+    if (storm.crossHour) {
+      const cx = x(storm.crossHour);
+      const cy = y(storm.mass[storm.crossHour - 1]);
+      push(`<circle cx="${cx}" cy="${cy}" r="9" fill="${C.upper}" stroke="${C.surface}" stroke-width="2.5"/>`);
+      const crossTime = stormHourTime(storm, storm.crossHour);
+      push(text(cx - 14, cy - 14, `Cruzó el umbral: ${hourOf(crossTime)} del ${dayOf(crossTime)}`, { size: 16, fill: C.upper, weight: 800, anchor: "end", halo: true }));
+    }
+    const lx = x(hours);
+    const ly = y(storm.mass.at(-1)!);
+    push(`<circle cx="${lx}" cy="${ly}" r="7" fill="#1d4ed8" stroke="${C.surface}" stroke-width="2.5"/>`);
+    const atEnd = lx > right - 160;
+    push(text(atEnd ? lx : lx + 12, atEnd ? ly + 30 : ly + 6, `Ahora: ${fmt(storm.mass.at(-1)!)} mm`, { size: 16, fill: C.ink, weight: 800, anchor: atEnd ? "end" : "start", halo: true }));
   }
-  (marks ?? []).forEach((mark) => {
-    const index = points.slice(firstShown).findIndex((point) => point.time === mark.time);
-    if (index >= 0) push(`<line x1="${cx(index)}" x2="${cx(index)}" y1="${top}" y2="${base}" stroke="${mark.color}" stroke-width="2.5" stroke-dasharray="6 5"/>`);
-  });
   return parts.join("");
 }
 
