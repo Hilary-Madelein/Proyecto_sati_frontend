@@ -44,7 +44,7 @@ interface GalapagosStationRain {
   maxByDurationMm: number[];
   /** "Aquí estamos": desde las 00:00 de ayer, la lluvia de cada hora y lo acumulado del evento; `hour` va de 1 a 48. */
   twoDays?: { hour: number; accumulatedMm: number; mm?: number; time?: string }[];
-  /** El evento de lluvia que se acumula (termina tras 12 horas sin lluvia); null si no ha llovido desde ayer. */
+  /** El evento de lluvia que se acumula (termina tras 3 horas sin lluvia); null si no ha llovido desde ayer. */
   event?: RainEvent | null;
   /** Los dos límites de la estación, sacados de su propio registro. */
   limits?: GalapagosLimit[];
@@ -856,7 +856,7 @@ function HourlyLogBars({ hours, limits, island }: { hours: WeatherStationHour[];
 const TWO_DAYS = { height: 150, top: 14, right: 30, bottom: 20, left: 6, hours: 48 };
 
 /**
- * La lluvia acumulada del evento ("Aquí estamos": vuelve a cero tras 12 horas sin
+ * La lluvia acumulada del evento ("Aquí estamos": vuelve a cero tras 3 horas sin
  * llover y, si venía lloviendo desde antes de ayer, arranca con eso) entre los dos límites
  * de la estación, sacados de su propio registro. En Santa Cruz, el inferior son el 11
  * y 12 de noviembre de 2026 (30 mm en dos días, sin daños mayores) y el superior, el

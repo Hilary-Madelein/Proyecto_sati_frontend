@@ -2,7 +2,7 @@
  * Reporte descargable de una estación de Galápagos: una imagen con la lluvia de ayer
  * y hoy frente a los dos límites de la estación. Arriba, la lluvia de cada hora en
  * barras translúcidas (una dentro de otra); abajo, el acumulado del evento de lluvia
- * (vuelve a cero tras 12 horas sin llover), como en el popup.
+ * (vuelve a cero tras 3 horas sin llover), como en el popup.
  * Se dibuja como SVG (sin dependencias) y se pasa a PNG en el navegador.
  */
 
@@ -31,14 +31,14 @@ export const SCENARIO_LABELS: Record<GalapagosScenario, string> = { normal: "Nor
 /** "+0,47 m" o "−0,31 m". */
 export const formatSeaLevel = (levelM: number) => `${levelM > 0 ? "+" : levelM < 0 ? "−" : ""}${Math.abs(levelM).toLocaleString("es-EC", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m`;
 
-/** El evento de lluvia que se acumula: termina tras 12 horas sin lluvia. */
+/** El evento de lluvia que se acumula: termina tras 3 horas sin lluvia. */
 export interface RainEvent {
   /** Cuándo empezó a llover (ISO 8601). */
   start: string;
   totalMm: number;
   /** Lo que cayó antes de las 00:00 de ayer: con eso arranca la gráfica. */
   carriedMm: number;
-  /** Ya pasaron 12 horas sin lluvia. */
+  /** Ya pasaron 3 horas sin lluvia. */
   ended: boolean;
 }
 
@@ -659,9 +659,9 @@ function santaCruzReportHeight(): number {
   return SC_H + CRITICAL_PANEL;
 }
 
-/** Tormenta de la parte baja: horas de 1 mm o más; termina tras 12 horas sin llover (como la alerta). */
+/** Tormenta de la parte baja: horas de 1 mm o más; termina tras 3 horas sin llover (como la alerta). */
 const STORM_MIN_MM = 1;
-const STORM_GAP_HOURS = 12;
+const STORM_GAP_HOURS = 3;
 
 /** Dónde empezó la tormenta que sigue en la hora `index`; -1 si no hay tormenta en curso. */
 function stormStart(points: readonly { mm: number }[], index: number): number {
@@ -695,7 +695,7 @@ export interface StormMass {
 
 /**
  * La tormenta en curso: desde su primera hora de 1 mm o más (no desde las 00:00) hasta la última.
- * Manda el evento que calcula el servidor (mismo corte: 12 horas secas en la parte baja), que ve más
+ * Manda el evento que calcula el servidor (mismo corte: 3 horas secas), que ve más
  * atrás que los puntos: si empezó antes del primer punto, lo que cayó antes (`carriedMm`) entra
  * repartido en esas horas. Sin evento, se busca el inicio en los puntos. null si no hay tormenta.
  * Se inunda cuando lo que llueve en algún tramo de horas seguidas pasa la curva de umbral.
