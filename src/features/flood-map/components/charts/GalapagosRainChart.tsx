@@ -6,7 +6,7 @@ import { formatHour } from "@/lib/format";
 import { satiClientGet } from "@/lib/api/sati-client";
 import { STATION_HOURLY_BAR_COLOR } from "../../constants";
 import { stationForecast } from "../../galapagos-forecast";
-import { CRITICAL_REFERENCE_MM, SCENARIO_LABELS, criticalMm, downloadGalapagosReport, eventPeak3h, stormHourTime, stormMass, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
+import { CRITICAL_REFERENCE_MM, SCENARIO_LABELS, criticalMm, downloadGalapagosReport, eventPeak3h, triggerText, SANTA_CRUZ_NETWORK_RULE, type SantaCruzNetwork, stormHourTime, stormMass, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
 import type { WeatherStationHour } from "../../types";
 
 /**
@@ -106,6 +106,8 @@ interface GalapagosRainSnapshot {
   thresholds?: { alarm5hMm: number; alarmBurstMm: number; extreme3hMm: number; extreme6hMm: number };
   /** Mar alto: desde esta altura (m) sobre su nivel medio. */
   highSeaM?: number;
+  /** Santa Cruz: los motivos de la alerta y la estación que manda en cada zona. */
+  santaCruz?: SantaCruzNetwork;
 }
 
 const WIDTH = 248;
@@ -222,7 +224,7 @@ export function GalapagosStationDetails({
 
   return (
     <div className="mt-2 space-y-3">
-      <AlarmBanner station={station} thresholds={snapshot.thresholds} />
+      <AlarmBanner station={station} thresholds={snapshot.thresholds} trigger={station.zone ? triggerText(snapshot.santaCruz, station.code) : null} />
       {santaCruz && <PeakLine station={station} wet={wet} />}
       <SeaLine station={station} highSeaM={snapshot.highSeaM} />
 
@@ -589,10 +591,10 @@ function ReportButton({ station }: { station: GalapagosStationRain }) {
     setStatus("working");
     // La estación al momento de descargar; si el servidor no responde, lo que ya muestra el popup.
     satiClientGet<GalapagosRainSnapshot>("/galapagos-rain", { fresh: 1 })
-      .then((snapshot) => snapshot.stations.find((item) => item.code === station.code) ?? station)
-      .catch(() => station)
-      .then(async (latest) => ({ latest, forecast: latest.twoDays?.length ? ((await stationForecast(latest)) ?? station.forecast) : station.forecast }))
-      .then(({ latest, forecast }) =>
+      .then((snapshot) => ({ latest: snapshot.stations.find((item) => item.code === station.code) ?? station, trigger: triggerText(snapshot.santaCruz, station.code) }))
+      .catch(() => ({ latest: station, trigger: null }))
+      .then(async ({ latest, trigger }) => ({ latest, trigger, forecast: latest.twoDays?.length ? ((await stationForecast(latest)) ?? station.forecast) : station.forecast }))
+      .then(({ latest, trigger, forecast }) =>
         downloadGalapagosReport({
           code: latest.code,
           island: latest.island,
@@ -600,7 +602,7 @@ function ReportButton({ station }: { station: GalapagosStationRain }) {
           network: latest.network,
           limitsCode: latest.limitsCode,
           level: latest.level,
-          reason: latest.reason,
+          reason: latest.zone && latest.level !== "normal" ? (trigger ?? latest.reason) : latest.zone ? null : latest.reason,
           now: latest.twoDays?.length ? latest.twoDays : now,
           event: latest.twoDays?.length ? latest.event : station.event,
           upper: latest.limits?.find((item) => item.key === "upper") ?? upper,
@@ -635,7 +637,7 @@ function ReportButton({ station }: { station: GalapagosStationRain }) {
 }
 
 /** Lo primero que se lee: el nivel. El porqué y cuándo salta, al pasar el mouse. */
-function AlarmBanner({ station, thresholds }: { station: GalapagosStationRain; thresholds?: GalapagosRainSnapshot["thresholds"] }) {
+function AlarmBanner({ station, thresholds, trigger }: { station: GalapagosStationRain; thresholds?: GalapagosRainSnapshot["thresholds"]; trigger: string | null }) {
   const level = (station.zone ? SAT_LEVELS : LEVELS)[station.level] ?? LEVELS.normal;
   const detail = [
     station.reason && `${station.reason.charAt(0).toUpperCase() + station.reason.slice(1)}.`,
@@ -647,8 +649,13 @@ function AlarmBanner({ station, thresholds }: { station: GalapagosStationRain; t
     <div role="status" title={detail || undefined} aria-label={detail ? `${level.label}. ${detail}` : undefined} className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 ring-1 ${detail ? "cursor-help" : ""} ${level.className}`}>
       <AlertTriangleIcon className={`size-4 shrink-0 ${level.icon}`} />
       <div>
-        <p className="text-[13px] leading-tight font-semibold">{station.zone ? `Ahora: ${level.label}` : level.label}</p>
-        {station.zone && station.reason && <p className="text-[11px] leading-tight">Por {station.reason}</p>}
+        <p className="text-[13px] leading-tight font-semibold">{station.zone ? `Ahora: ${level.label}${station.level !== "normal" ? " en Santa Cruz" : ""}` : level.label}</p>
+        {station.zone && station.level !== "normal" && (
+          <>
+            <p className="text-[11px] leading-tight">La activa {trigger ?? station.reason}.</p>
+            <p className="text-[10px] leading-tight opacity-80">{SANTA_CRUZ_NETWORK_RULE}</p>
+          </>
+        )}
       </div>
     </div>
   );

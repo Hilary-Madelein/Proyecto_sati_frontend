@@ -497,7 +497,37 @@ export function eventPeak3h(points: readonly { mm: number; time: string }[], eve
   if (!peak || peak.mm <= 0 || peak.time === points.at(-1)!.time) return null;
   const cuts = zone === "high" && wet ? [{ mm: 15, label: "naranja", color: "#ea580c" }, { mm: 45, label: "roja", color: "#dc2626" }] : SC_LINES[zone];
   const reached = [...cuts].reverse().find((cut) => peak.mm >= cut.mm);
-  return { ...peak, level: reached ? `alerta ${reached.label}` : null, color: reached?.color ?? "#2e7d32" };
+  return { ...peak, level: reached ? `alerta ${reached.label}` : null, color: reached?.color ?? "#475569" };
+}
+
+/** La red de Santa Cruz que da el servidor: los motivos y la estación que manda en cada zona. */
+export interface SantaCruzNetwork {
+  reasons: string[];
+  low: { code: string; name: string } | null;
+  high: { code: string; name: string } | null;
+}
+
+/** Cómo actúa la red de Santa Cruz, en una frase. */
+export const SANTA_CRUZ_NETWORK_RULE = "En Santa Cruz manda la estación donde más llueve, en la parte alta o en Puerto Ayora.";
+
+/**
+ * Qué estación activa la alerta y por qué: «EPMAPASC - ESPOL (Puerto Ayora): 43,4 mm en 24 horas».
+ * Si es la propia estación, «esta estación». null si no hay motivo.
+ */
+export function triggerText(network: SantaCruzNetwork | null | undefined, selfCode: string): string | null {
+  if (!network || network.reasons.length === 0) return null;
+  const zones = [
+    { suffix: " en la parte alta", place: "parte alta", station: network.high },
+    { suffix: " en Puerto Ayora", place: "Puerto Ayora", station: network.low },
+  ];
+  return network.reasons
+    .map((reason) => {
+      const zone = zones.find((item) => reason.endsWith(item.suffix));
+      if (!zone || !zone.station) return reason;
+      const who = zone.station.code === selfCode ? `esta estación (${zone.place})` : `${zone.station.name} (${zone.place})`;
+      return `${who}: ${reason.slice(0, -zone.suffix.length)}`;
+    })
+    .join("; ");
 }
 
 /** La hora del continente de un instante ISO: "14:00". */
@@ -536,17 +566,22 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
   push(`<rect x="0" y="0" width="${W}" height="12" fill="${level.color}"/>`);
   push(text(left, 62, `${input.island.toUpperCase()} · ${(input.name ?? input.code).toUpperCase()}`, { size: 17, fill: C.ink3, weight: 700 }));
   // El nivel es el de toda la isla: con motivo, se dice cuál (puede venir de otra estación).
-  push(text(left, 122, input.reason ? `Ahora: ${level.label}` : `Ahora: ${level.label} · ${fmt(mm3h)} mm en 3 horas`, { size: 46, fill: level.color, weight: 800 }));
+  push(text(left, 122, input.reason ? `Ahora: ${level.label} en Santa Cruz` : `Ahora: ${level.label} · ${fmt(mm3h)} mm en 3 horas`, { size: 46, fill: level.color, weight: 800 }));
   push(text(W - 70, 122, level.action, { size: 24, fill: level.color, weight: 800, anchor: "end" }));
   const downloaded = input.downloadedAt ? ` · descargado a las ${pad(new Date(input.downloadedAt.getTime() - RECORD_OFFSET_MS).getUTCHours())}:${pad(new Date(input.downloadedAt.getTime() - RECORD_OFFSET_MS).getUTCMinutes())}` : "";
   push(text(left, 152, last ? `Dato de las ${hourOf(last.time)} del ${dayOf(last.time)} (hora del continente)${downloaded}` : "Sin dato", { size: 17, fill: C.ink2 }));
 
-  if (input.reason) push(text(left, 182, `Por ${input.reason}.`, { size: 18, fill: level.color, weight: 800 }));
+  // Con motivo, un renglón más: quién la activa y cómo actúa la red.
+  const extra = input.reason ? 34 : 0;
+  if (input.reason) {
+    push(text(left, 182, `La activa ${input.reason}.`, { size: 18, fill: level.color, weight: 800 }));
+    push(text(left, 208, SANTA_CRUZ_NETWORK_RULE, { size: 16, fill: C.ink2 }));
+  }
   const peak = eventPeak3h(points, input.event, zone, wet);
-  if (peak) push(text(left, input.reason ? 210 : 182, `Máximo ${input.event?.ended ? "del último evento" : "de este evento"}: ${fmt(peak.mm)} mm en 3 h a las ${hourOf(peak.time)} del ${dayOf(peak.time)}${peak.level ? ` (${peak.level})` : ""}`, { size: 18, fill: peak.color, weight: 800 }));
+  if (peak) push(text(left, input.reason ? 238 : 182, `Máximo ${input.event?.ended ? "del último evento" : "de este evento"}: ${fmt(peak.mm)} mm en 3 h a las ${hourOf(peak.time)} del ${dayOf(peak.time)}${peak.level ? ` (${peak.level})` : ""}`, { size: 18, fill: peak.color, weight: 800 }));
 
   // Cifras y gráfico, 30 px más abajo para dejar sitio al motivo y al máximo del evento.
-  push(`<g transform="translate(0 30)">`);
+  push(`<g transform="translate(0 ${30 + extra})">`);
   const box = (x: number, label: string, value: string, note: string | null, noteColor: string) => {
     push(`<rect x="${x}" y="195" width="400" height="120" rx="14" fill="#f1f0ec"/>`);
     push(text(x + 24, 232, label, { size: 16, fill: C.ink3, weight: 700 }));
@@ -603,8 +638,8 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
   push(`</g>`);
 
   // Umbral de inundación de La Cascada (parte baja): dónde vamos frente a la curva.
-  const height = santaCruzReportHeight();
-  push(criticalPanel(points, input.event, input.marks, SC_H - 170, left, right, input.island));
+  const height = santaCruzReportHeight() + extra;
+  push(criticalPanel(points, input.event, input.marks, SC_H - 170 + extra, left, right, input.island));
 
   // Pie
   const foot: string[] = [];
