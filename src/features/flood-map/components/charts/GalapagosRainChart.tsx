@@ -6,7 +6,7 @@ import { formatHour } from "@/lib/format";
 import { satiClientGet } from "@/lib/api/sati-client";
 import { STATION_HOURLY_BAR_COLOR } from "../../constants";
 import { stationForecast } from "../../galapagos-forecast";
-import { CRITICAL_REFERENCE_MM, SCENARIO_LABELS, criticalMm, downloadGalapagosReport, stormHourTime, stormMass, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
+import { CRITICAL_REFERENCE_MM, SCENARIO_LABELS, criticalMm, downloadGalapagosReport, eventPeak3h, stormHourTime, stormMass, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
 import type { WeatherStationHour } from "../../types";
 
 /**
@@ -223,6 +223,7 @@ export function GalapagosStationDetails({
   return (
     <div className="mt-2 space-y-3">
       <AlarmBanner station={station} thresholds={snapshot.thresholds} />
+      {santaCruz && <PeakLine station={station} wet={wet} />}
       <SeaLine station={station} highSeaM={snapshot.highSeaM} />
 
       {santaCruz ? (
@@ -296,7 +297,8 @@ export function GalapagosStationDetails({
       )}
 
       <div>
-        <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Umbral de inundación</p>
+        <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Umbral de inundación de La Cascada</p>
+        <p className="text-[10px] text-slate-500">Referencia; no cambia la alerta</p>
         <CriticalCurveChart station={station} />
       </div>
 
@@ -431,11 +433,24 @@ function ThreeHourBars({ station }: { station: GalapagosStationRain }) {
 }
 
 /** El evento de lluvia en curso (o el último): cuánto lleva y desde cuándo. */
+/** Lo máximo del evento en 3 horas: así se ve si hubo alerta antes aunque ahora esté en verde. */
+function PeakLine({ station, wet }: { station: GalapagosStationRain; wet: boolean }) {
+  const points = (station.twoDays ?? []).filter((point): point is { hour: number; accumulatedMm: number; mm: number; time: string } => point.mm != null && Boolean(point.time));
+  const peak = eventPeak3h(points, station.event, station.zone ?? "low", wet);
+  if (!peak) return null;
+  return (
+    <p className="text-[11px] font-semibold" style={{ color: peak.color }}>
+      Máximo {station.event?.ended ? "del último evento" : "de este evento"}: {formatMm(peak.mm)} mm en 3 h a las {formatHour(peak.time)}
+      {peak.level ? ` (${peak.level})` : ""}
+    </p>
+  );
+}
+
 function EventStat({ event }: { event: RainEvent | null }) {
   if (!event) return <Stat label="Este evento" value="sin lluvia" />;
   const since = new Date(Date.parse(event.start) - RECORD_OFFSET_MS);
   const day = `${String(since.getUTCDate()).padStart(2, "0")}/${String(since.getUTCMonth() + 1).padStart(2, "0")}`;
-  return <Stat label="Este evento" value={`${formatMm(event.totalMm)} mm`} note={`desde el ${day} a las ${formatHour(event.start)} · ${event.ended ? "terminó" : "sigue"}`} />;
+  return <Stat label={event.ended ? "Último evento" : "Este evento"} value={`${formatMm(event.totalMm)} mm`} note={`desde el ${day} a las ${formatHour(event.start)} · ${event.ended ? "terminó" : "sigue"}`} />;
 }
 
 const FORECAST_COLOR = "#64748b";
@@ -631,7 +646,10 @@ function AlarmBanner({ station, thresholds }: { station: GalapagosStationRain; t
   return (
     <div role="status" title={detail || undefined} aria-label={detail ? `${level.label}. ${detail}` : undefined} className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 ring-1 ${detail ? "cursor-help" : ""} ${level.className}`}>
       <AlertTriangleIcon className={`size-4 shrink-0 ${level.icon}`} />
-      <p className="text-[13px] leading-tight font-semibold">{level.label}</p>
+      <div>
+        <p className="text-[13px] leading-tight font-semibold">{station.zone ? `Ahora: ${level.label}` : level.label}</p>
+        {station.zone && station.reason && <p className="text-[11px] leading-tight">Por {station.reason}</p>}
+      </div>
     </div>
   );
 }
@@ -1061,7 +1079,7 @@ function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
         <line x1={left} x2={plotRight} y1={baseline} y2={baseline} stroke={COLORS.grid} />
         <line x1={left} x2={plotRight} y1={y(CRITICAL_REFERENCE_MM)} y2={y(CRITICAL_REFERENCE_MM)} stroke="#9ca3af" strokeWidth={0.75} strokeDasharray="3 3" />
         <text x={plotRight + 3} y={y(CRITICAL_REFERENCE_MM) + 3} fill="#9ca3af" fontSize={8}>
-          {CRITICAL_REFERENCE_MM}
+          {CRITICAL_REFERENCE_MM} ref.
         </text>
         <polyline points={curve} fill="none" stroke={COLORS.upper} strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" />
         {storm && (
@@ -1080,19 +1098,20 @@ function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
           </g>
         ))}
       </svg>
+      <p className="text-center text-[10px] text-slate-500">Horas desde que empezó la tormenta{storm ? ` (${recordHourLabel(storm.startTime)})` : ""}</p>
 
       <ul className="mt-1 space-y-0.5 text-[11px] text-slate-600">
         <Key color={COLORS.upper} dashed>
           Curva de umbral
         </Key>
         <Key color="#7c3aed" height={2}>
-          Acumulado de la tormenta{storm ? <> desde las {recordHourLabel(storm.startTime)}: <strong className="text-slate-900 tabular-nums">{formatMm(storm.mass.at(-1) ?? 0)} mm</strong></> : ""}
+          Acumulado de la tormenta{storm ? <> desde las {recordHourLabel(storm.startTime)}: <strong className="text-slate-900 tabular-nums">{formatMm(station.event?.totalMm ?? storm.mass.at(-1) ?? 0)} mm</strong></> : ""}
         </Key>
         <Key color={COLORS.duration} height={4}>
           Lluvia máxima en horas seguidas
           {storm && (
             <>
-              : <strong className="text-slate-900 tabular-nums">{formatMm(storm.worst.mm)} mm en {storm.worst.duration} h, {percent} % del umbral</strong>
+              : <strong className="text-slate-900 tabular-nums">{formatMm(storm.worst.mm)} mm en {storm.worst.duration} h</strong> ({percent} % de los {formatMm(criticalMm(storm.worst.duration))} mm que harían falta)
             </>
           )}
         </Key>

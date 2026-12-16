@@ -457,7 +457,7 @@ export function criticalMm(duration: number): number {
 export const CRITICAL_REFERENCE_MM = 60;
 
 /** Alto del reporte de Santa Cruz (sin límites de M0191: la lluvia en 3 horas y el evento). */
-const SC_H = 1000;
+const SC_H = 1030;
 /** Los cortes de la lluvia en 3 horas que deciden el nivel (como en el backend). */
 const SC_LINES: Record<"low" | "high", { mm: number; label: string; color: string }[]> = {
   high: [
@@ -475,6 +475,26 @@ const SC_LEVELS = {
 } as const;
 /** Parte alta: suelo mojado desde esta lluvia en las 24 horas previas (mm). */
 const SC_WET_MM = 80;
+
+/**
+ * Lo máximo que llovió en 3 horas dentro del evento en curso y el nivel que eso dio, para que se vea
+ * si hubo alerta antes aunque ahora esté en verde. null sin evento o si el máximo es lo de ahora.
+ */
+export function eventPeak3h(points: readonly { mm: number; time: string }[], event: RainEvent | null | undefined, zone: "low" | "high", wet: boolean): { mm: number; time: string; level: string | null; color: string } | null {
+  if (!event || points.length === 0) return null;
+  const begin = Date.parse(event.start);
+  let best: { mm: number; time: string } | null = null;
+  points.forEach((point, index) => {
+    if (Date.parse(point.time) < begin) return;
+    const mm = Math.round(points.slice(Math.max(0, index - 2), index + 1).reduce((total, item) => total + item.mm, 0) * 10) / 10;
+    if (!best || mm > best.mm) best = { mm, time: point.time };
+  });
+  const peak = best as { mm: number; time: string } | null;
+  if (!peak || peak.mm <= 0 || peak.time === points.at(-1)!.time) return null;
+  const cuts = zone === "high" && wet ? [{ mm: 15, label: "naranja", color: "#ea580c" }, { mm: 45, label: "roja", color: "#dc2626" }] : SC_LINES[zone];
+  const reached = [...cuts].reverse().find((cut) => peak.mm >= cut.mm);
+  return { ...peak, level: reached ? `alerta ${reached.label}` : null, color: reached?.color ?? "#2e7d32" };
+}
 
 /** La hora del continente de un instante ISO: "14:00". */
 function hourOf(time: string): string {
@@ -511,12 +531,18 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
   // Cabecera
   push(`<rect x="0" y="0" width="${W}" height="12" fill="${level.color}"/>`);
   push(text(left, 62, `${input.island.toUpperCase()} · ${(input.name ?? input.code).toUpperCase()}`, { size: 17, fill: C.ink3, weight: 700 }));
-  push(text(left, 122, `${level.label} · ${fmt(mm3h)} mm en 3 horas`, { size: 46, fill: level.color, weight: 800 }));
+  // El nivel es el de toda la isla: con motivo, se dice cuál (puede venir de otra estación).
+  push(text(left, 122, input.reason ? `Ahora: ${level.label}` : `Ahora: ${level.label} · ${fmt(mm3h)} mm en 3 horas`, { size: 46, fill: level.color, weight: 800 }));
   push(text(W - 70, 122, level.action, { size: 24, fill: level.color, weight: 800, anchor: "end" }));
   const downloaded = input.downloadedAt ? ` · descargado a las ${pad(new Date(input.downloadedAt.getTime() - RECORD_OFFSET_MS).getUTCHours())}:${pad(new Date(input.downloadedAt.getTime() - RECORD_OFFSET_MS).getUTCMinutes())}` : "";
-  push(text(left, 160, last ? `Dato de las ${hourOf(last.time)} del ${dayOf(last.time)} (hora del continente)${downloaded}` : "Sin dato", { size: 17, fill: C.ink2 }));
+  push(text(left, 152, last ? `Dato de las ${hourOf(last.time)} del ${dayOf(last.time)} (hora del continente)${downloaded}` : "Sin dato", { size: 17, fill: C.ink2 }));
 
-  // Cifras
+  if (input.reason) push(text(left, 182, `Por ${input.reason}.`, { size: 18, fill: level.color, weight: 800 }));
+  const peak = eventPeak3h(points, input.event, zone, wet);
+  if (peak) push(text(left, input.reason ? 210 : 182, `Máximo ${input.event?.ended ? "del último evento" : "de este evento"}: ${fmt(peak.mm)} mm en 3 h a las ${hourOf(peak.time)} del ${dayOf(peak.time)}${peak.level ? ` (${peak.level})` : ""}`, { size: 18, fill: peak.color, weight: 800 }));
+
+  // Cifras y gráfico, 30 px más abajo para dejar sitio al motivo y al máximo del evento.
+  push(`<g transform="translate(0 30)">`);
   const box = (x: number, label: string, value: string, note: string | null, noteColor: string) => {
     push(`<rect x="${x}" y="195" width="400" height="120" rx="14" fill="#f1f0ec"/>`);
     push(text(x + 24, 232, label, { size: 16, fill: C.ink3, weight: 700 }));
@@ -526,7 +552,7 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
   box(left, "ÚLTIMAS 3 HORAS", `${fmt(mm3h)} mm`, null, C.ink2);
   box(left + 430, "24 HORAS PREVIAS", prev != null ? `${fmt(prev)} mm` : "–", wet ? "suelo mojado" : null, "#dc2626");
   const event = input.event;
-  box(left + 860, "ESTE EVENTO", event ? `${fmt(event.totalMm)} mm` : "sin lluvia", null, C.ink2);
+  box(left + 860, event?.ended ? "ÚLTIMO EVENTO" : "ESTE EVENTO", event ? `${fmt(event.totalMm)} mm` : "sin lluvia", null, C.ink2);
   if (event) push(text(left + 884, 306, `desde ${hourOf(event.start)} del ${dayOf(event.start)} · ${event.ended ? "terminó" : "sigue"}`, { size: 14, fill: C.ink2 }));
 
   // Lluvia de cada hora y en 3 horas
@@ -569,6 +595,8 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
     push(`<circle cx="${lx}" cy="${y(mm3h)}" r="7" fill="${C.now}" stroke="${C.surface}" stroke-width="2.5"/>`);
     push(text(lx, y(mm3h) + 30, `${fmt(mm3h)} mm`, { size: 16, fill: C.ink, weight: 800, anchor: "middle", halo: true }));
   }
+
+  push(`</g>`);
 
   // Umbral de inundación de La Cascada (parte baja): dónde vamos frente a la curva.
   const height = santaCruzReportHeight();
@@ -675,8 +703,6 @@ export function stormMass(points: readonly { mm: number; time: string }[], event
 /** La hora (ISO 8601) de una hora de la tormenta, contando desde 1. */
 export const stormHourTime = (storm: StormMass, hour: number) => new Date(Date.parse(storm.startTime) + (hour - 1) * 3_600_000).toISOString();
 
-/** Color de lo cerca que va del umbral. */
-const shareColor = (percent: number) => (percent >= 100 ? "#dc2626" : percent >= 60 ? "#ea580c" : percent >= 30 ? "#ca8a04" : "#2e7d32");
 /** Colores del gráfico del umbral: acumulado de la tormenta y lluvia máxima en horas seguidas. */
 const STORM_COLORS = { mass: "#7c3aed", max: "#1d4ed8", reference: "#9ca3af" };
 
@@ -690,18 +716,19 @@ function criticalPanel(points: readonly { mm: number; time: string }[], event: R
   const push = (part: string) => parts.push(part);
   const storm = stormMass(points, event);
   const percent = storm ? Math.round(storm.share * 100) : 0;
-  const color = shareColor(percent);
+  // Neutro: no es la alerta (que manda arriba); solo rojo si cruzó la curva.
+  const color = percent >= 100 ? "#dc2626" : C.ink;
 
   push(`<line x1="${left}" x2="${right + 80}" y1="${y0 - 20}" y2="${y0 - 20}" stroke="${C.grid}" stroke-width="2"/>`);
-  push(text(left, y0 + 20, "Umbral de inundación de La Cascada", { size: 22, fill: C.ink, weight: 700 }));
+  push(text(left, y0 + 20, "Umbral de inundación de La Cascada (referencia, no cambia la alerta)", { size: 22, fill: C.ink, weight: 700 }));
   push(text(left, y0 + 72, storm?.cross ? `Cruzó el umbral: ${percent} %` : `Vamos en ${percent} % del umbral`, { size: 40, fill: color, weight: 800 }));
   const since = storm ? `${hourOf(storm.startTime)} del ${dayOf(storm.startTime)}` : "";
   let detail = `Sin tormenta en curso. La curva pide unos ${fmt(criticalMm(1), 0)} mm en 1 h o ${fmt(criticalMm(3), 0)} mm en 3 h.`;
   if (storm?.cross) {
     const at = stormHourTime(storm, storm.cross.hour);
-    detail = `Tormenta desde las ${since}. Cruzó a las ${hourOf(at)} del ${dayOf(at)}: ${fmt(storm.cross.mm)} mm en ${storm.cross.duration} h (umbral ${fmt(criticalMm(storm.cross.duration), 0)}).`;
+    detail = `Tormenta desde las ${since}. Cruzó a las ${hourOf(at)} del ${dayOf(at)}: ${fmt(storm.cross.mm)} mm en ${storm.cross.duration} h (la curva pedía ${fmt(criticalMm(storm.cross.duration), 0)} mm).`;
   } else if (storm) {
-    detail = `Tormenta desde las ${since}: ${fmt(storm.mass.at(-1)!)} mm. Lo más fuerte: ${fmt(storm.worst.mm)} mm en ${storm.worst.duration} h (umbral ${fmt(criticalMm(storm.worst.duration), 0)}).`;
+    detail = `Tormenta desde las ${since}: ${fmt(event?.totalMm ?? storm.mass.at(-1)!)} mm. Lo más fuerte: ${fmt(storm.worst.mm)} mm en ${storm.worst.duration} h; para inundar harían falta ${fmt(criticalMm(storm.worst.duration), 0)} mm en ${storm.worst.duration} h.`;
   }
   push(text(left, y0 + 104, detail, { size: 17, fill: C.ink2 }));
 
@@ -722,12 +749,12 @@ function criticalPanel(points: readonly { mm: number; time: string }[], event: R
     push(text(x(hour), base + 24, `${hour} h`, { size: 13.5, fill: C.ink2, anchor: "middle" }));
   }
   push(`<line x1="${left}" x2="${right}" y1="${base}" y2="${base}" stroke="#bdbcb6"/>`);
-  push(text((left + right) / 2, base + 50, "Horas", { size: 14, fill: C.ink3, anchor: "middle" }));
+  push(text((left + right) / 2, base + 50, storm ? `Horas desde que empezó la tormenta (${hourOf(storm.startTime)} del ${dayOf(storm.startTime)})` : "Horas desde que empieza la tormenta", { size: 14, fill: C.ink3, anchor: "middle" }));
   push(`<text transform="translate(${left - 50} ${(top + base) / 2}) rotate(-90)" font-size="15" fill="${C.ink2}" text-anchor="middle">Lluvia (mm)</text>`);
 
   // Referencia de 60 mm, entrecortada y suave.
   push(`<line x1="${left}" x2="${right}" y1="${y(CRITICAL_REFERENCE_MM)}" y2="${y(CRITICAL_REFERENCE_MM)}" stroke="${STORM_COLORS.reference}" stroke-width="1.2" stroke-dasharray="6 6"/>`);
-  push(text(right, y(CRITICAL_REFERENCE_MM) - 6, `${CRITICAL_REFERENCE_MM} mm`, { size: 12.5, fill: STORM_COLORS.reference, anchor: "end" }));
+  push(text(right, y(CRITICAL_REFERENCE_MM) - 6, `${CRITICAL_REFERENCE_MM} mm (referencia)`, { size: 12.5, fill: STORM_COLORS.reference, anchor: "end" }));
   // La curva de umbral, desde cero.
   const curve = Array.from({ length: span * 10 + 1 }, (_, index) => `${index === 0 ? "M" : "L"}${x(index / 10).toFixed(1)},${y(criticalMm(index / 10)).toFixed(1)}`).join(" ");
   push(`<path d="${curve}" fill="none" stroke="${C.upper}" stroke-width="3" stroke-dasharray="10 6"/>`);
