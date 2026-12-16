@@ -298,7 +298,7 @@ export function GalapagosStationDetails({
 
       <div>
         <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Umbral de inundación de La Cascada</p>
-        <p className="text-[10px] text-slate-500">Referencia; no cambia la alerta</p>
+        <p className="text-[10px] text-slate-500">{station.island === "Santa Cruz" ? "" : "Curva de Santa Cruz. "}Referencia; no cambia la alerta</p>
         <CriticalCurveChart station={station} />
       </div>
 

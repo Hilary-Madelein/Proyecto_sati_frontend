@@ -329,6 +329,8 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
   const band = `${curve(upper.accumulatedMm)} ${lower.accumulatedMm.map((mm, index) => `${xb(index + 1).toFixed(1)},${y2(mm).toFixed(1)}`).reverse().join(" ")} ${xb(0)},${y2(0)}`;
   push(`<polygon points="${band}" fill="${C.upper}" fill-opacity="0.10"/>`);
   push(`<line x1="${xb(24)}" x2="${xb(24)}" y1="${top2}" y2="${base2}" stroke="${C.ink3}" stroke-width="1"/>`);
+  // Los rótulos de los límites se dibujan al final, encima del pronóstico, para que nada los tape.
+  const limitLabels: string[] = [];
   for (const [limit, color] of [[upper, C.upper], [lower, C.lower]] as const) {
     const { name, detail } = limitParts(limit);
     const endY = y2(limit.totalMm);
@@ -336,7 +338,7 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
     push(`<circle cx="${xb(48)}" cy="${endY}" r="5.5" fill="${color}" stroke="${C.surface}" stroke-width="2"/>`);
     // El rótulo del límite, a la derecha de donde termina su curva.
     const labelY = limit === lower ? Math.min(endY, base2 - 28) : Math.max(endY, top2 + 18);
-    push(text((span2 > 48 ? xb(48) : right) + 16, labelY - 13, name, { size: 14.5, fill: C.ink }), text((span2 > 48 ? xb(48) : right) + 16, labelY + 6, detail, { size: 14.5, fill: C.ink }), text((span2 > 48 ? xb(48) : right) + 16, labelY + 25, `${fmt(limit.totalMm, 0)} mm`, { size: 14.5, fill: C.ink }));
+    limitLabels.push(text((span2 > 48 ? xb(48) : right) + 16, labelY - 13, name, { size: 14.5, fill: C.ink, halo: true }), text((span2 > 48 ? xb(48) : right) + 16, labelY + 6, detail, { size: 14.5, fill: C.ink, halo: true }), text((span2 > 48 ? xb(48) : right) + 16, labelY + 25, `${fmt(limit.totalMm, 0)} mm`, { size: 14.5, fill: C.ink, halo: true }));
   }
   // Los momentos del episodio del límite superior: la línea, el punto sobre su curva y qué pasó, arriba.
   events.forEach((event, index) => {
@@ -378,15 +380,17 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
     }
     push(`<circle cx="${nowX}" cy="${nowY}" r="7.5" fill="${C.now}" stroke="${C.surface}" stroke-width="2.5"/>`);
     // "Aquí estamos": arriba y a la derecha del punto mientras quepa; si no, a la izquierda.
-    const side = hoursNow > span2 - 10 ? -1 : 1;
+    const fitsBelow = nowY + 62 + 22 < base2 - 12;
+    const below = (ahead.length > 1 || nowY - 78 < top2 + 60) && fitsBelow;
+    const side = hoursNow > span2 - 10 || (ahead.length > 1 && !below) ? -1 : 1;
     const labelX = nowX + side * 150;
     // Si el punto queda muy arriba (un evento largo), el rótulo va debajo: arriba están los momentos del límite superior.
     // Con pronóstico, debajo: arriba a la derecha va la línea de lo esperado.
-    const below = ahead.length > 1 || nowY - 78 < top2 + 60;
     const labelY = below ? nowY + 62 : nowY - 78;
     push(`<line x1="${nowX + side * 9}" y1="${nowY + (below ? 7 : -7)}" x2="${labelX - side * 62}" y2="${labelY + (below ? -18 : 30)}" stroke="${C.now}" stroke-width="1.3"/>`);
     push(text(labelX, labelY, "Aquí estamos", { size: 17, fill: C.ink, weight: 700, anchor: "middle", halo: true }), text(labelX, labelY + 22, eventSummary(fmt(total), event), { size: 17, fill: C.ink, weight: 700, anchor: "middle", halo: true }));
   }
+  push(...limitLabels);
   push(ticks(base2, xb, span2), ...(span2 > 48 ? [text(xb(60), base2 + 62, "mañana (pronóstico)", { size: 15, fill: C.ink3, anchor: "middle" })] : []), text(xb(12), base2 + 62, "ayer", { size: 15, fill: C.ink3, anchor: "middle" }), text(xb(36), base2 + 62, "hoy", { size: 15, fill: C.ink3, anchor: "middle" }));
   push(`<text transform="translate(${left - 58} ${(top2 + base2) / 2}) rotate(-90)" font-size="15" fill="${C.ink2}" text-anchor="middle">mm acumulados</text>`);
 
@@ -395,11 +399,11 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
   const reason = input.reason ? ` (${input.reason})` : "";
   const reading = `Qué dice: la lluvia ${position}. ${event ? `El evento${since}` : "Desde ayer"} acumula ${fmt(total)} mm, frente a ${fmt(lowerSameHour)} mm del límite inferior y ${fmt(upperSameHour)} mm del límite superior a esa misma hora. En el sistema la estación está ${LEVEL_TEXT[input.level] ?? LEVEL_TEXT.normal}${reason}.`;
   const sea = input.sea
-    ? ` El mar está ${input.sea.high ? "alto" : "bajo"} (${formatSeaLevel(input.sea.levelM)} respecto de su nivel medio, mareógrafo de ${input.sea.place})${input.scenario ? `: en la matriz lluvia × mar, ${SCENARIO_LABELS[input.scenario].toUpperCase()}` : ""}.`
+    ? ` El mar está ${input.sea.high ? "alto" : "bajo"} (${formatSeaLevel(input.sea.levelM)} respecto de su nivel medio, mareógrafo de ${input.sea.place})${input.scenario ? `; lluvia y mar juntos: ${SCENARIO_LABELS[input.scenario].toLowerCase()}` : ""}.`
     : "";
   wrap(reading + sea, 148).forEach((line, index) => push(text(left, 1050 + index * 25, line, { size: 16 })));
   const sourceText = other ? `Fuente: ${input.network}, lluvia horaria de la estación; límites de la estación ${other.limits} del INAMHI. Sistema SATI` : "Fuente: INAMHI, lluvia horaria de la estación tomada del sistema SATI";
-  push(text(left, 1128, `${sourceText} (dato en vivo, aún sin validar). Horas del registro (hora del continente; en Galápagos es una hora menos).`, { size: 12.5, fill: C.ink3 }));
+  push(text(left, 1128, `${sourceText} (dato en vivo). Horas del registro (hora del continente; en Galápagos es una hora menos).`, { size: 12.5, fill: C.ink3 }));
   push(text(left, 1146, "Cada barra es la lluvia de la hora que termina en esa marca. Los límites empiezan a las 00:00 de su primer día; el acumulado de ahora, donde empezó el evento.", { size: 12.5, fill: C.ink3 }));
 
   // ── Próximas 24 horas: pronóstico de los modelos globales, solo como tendencia ──
@@ -439,7 +443,7 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
 
   // El umbral de inundación, debajo de todo.
   const points = now.filter((point): point is { hour: number; accumulatedMm: number; mm: number; time: string } => point.mm != null && Boolean(point.time));
-  push(criticalPanel(points, event, input.marks, height + 30, left, right));
+  push(criticalPanel(points, event, input.marks, height + 30, left, right, input.island));
   const full = height + CRITICAL_PANEL;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${full}" viewBox="0 0 ${W} ${full}" font-family="${FONT}"><rect width="${W}" height="${full}" fill="${C.surface}"/>${parts.join("")}</svg>`;
 }
@@ -600,7 +604,7 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
 
   // Umbral de inundación de La Cascada (parte baja): dónde vamos frente a la curva.
   const height = santaCruzReportHeight();
-  push(criticalPanel(points, input.event, input.marks, SC_H - 170, left, right));
+  push(criticalPanel(points, input.event, input.marks, SC_H - 170, left, right, input.island));
 
   // Pie
   const foot: string[] = [];
@@ -711,7 +715,7 @@ const STORM_COLORS = { mass: "#7c3aed", max: "#1d4ed8", reference: "#9ca3af" };
  * su inicio (morado) y lo máximo que llovió en 1 a 24 horas seguidas (cuadrados). Si un cuadrado pasa
  * la curva, se inunda. Sirve para cualquier tormenta: no depende de la hora en que empezó.
  */
-function criticalPanel(points: readonly { mm: number; time: string }[], event: RainEvent | null | undefined, marks: GalapagosReportInput["marks"], y0: number, left: number, right: number): string {
+function criticalPanel(points: readonly { mm: number; time: string }[], event: RainEvent | null | undefined, marks: GalapagosReportInput["marks"], y0: number, left: number, right: number, island: string): string {
   const parts: string[] = [];
   const push = (part: string) => parts.push(part);
   const storm = stormMass(points, event);
@@ -720,7 +724,7 @@ function criticalPanel(points: readonly { mm: number; time: string }[], event: R
   const color = percent >= 100 ? "#dc2626" : C.ink;
 
   push(`<line x1="${left}" x2="${right + 80}" y1="${y0 - 20}" y2="${y0 - 20}" stroke="${C.grid}" stroke-width="2"/>`);
-  push(text(left, y0 + 20, "Umbral de inundación de La Cascada (referencia, no cambia la alerta)", { size: 22, fill: C.ink, weight: 700 }));
+  push(text(left, y0 + 20, `Umbral de inundación de La Cascada (${island === "Santa Cruz" ? "" : "curva de Santa Cruz; "}referencia, no cambia la alerta)`, { size: 22, fill: C.ink, weight: 700 }));
   push(text(left, y0 + 72, storm?.cross ? `Cruzó el umbral: ${percent} %` : `Vamos en ${percent} % del umbral`, { size: 40, fill: color, weight: 800 }));
   const since = storm ? `${hourOf(storm.startTime)} del ${dayOf(storm.startTime)}` : "";
   let detail = `Sin tormenta en curso. La curva pide unos ${fmt(criticalMm(1), 0)} mm en 1 h o ${fmt(criticalMm(3), 0)} mm en 3 h.`;
