@@ -450,15 +450,21 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
 
 /**
  * Curva de umbral de La Cascada (Puerto Ayora): la lluvia (mm) que en `duration` horas seguidas
- * desborda la quebrada, P = 59,606 · D^0,2576. Si en algún tramo de la tormenta llueve más que eso
+ * desborda la quebrada, P = 69,6 · D^0,257. Si en algún tramo de la tormenta llueve más que eso
  * en esas horas, se inunda.
+ *
+ * Desde el 19/12/2026 es la curva de bloques alternos del modelo calibrado de La Cascada (HEC-HMS +
+ * HEC-RAS, suelo AMC II, desborde con ~170 m³/s), acordada con Felipe Duque; reemplaza a la de
+ * F. Plaza (59,606 · D^0,2576), con la misma forma y unos 17 % más alta. Se ajustó con la lluvia
+ * promedio de la cuenca (0,62 Miconia + 0,38 parte baja). Cálculo en
+ * analisis-galapagos/modelacion_la_cascada/hec_hms (curva_umbral_metodos.py).
  */
 export function criticalMm(duration: number): number {
-  return 59.606 * Math.max(0, duration) ** 0.2576;
+  return 69.6 * Math.max(0, duration) ** 0.257;
 }
 
-/** Línea de referencia de lluvia (mm) que se marca entrecortada en el gráfico del umbral. */
-export const CRITICAL_REFERENCE_MM = 60;
+/** Línea de referencia de lluvia (mm) que se marca entrecortada en el gráfico del umbral (la curva en 1 h). */
+export const CRITICAL_REFERENCE_MM = 70;
 
 /** Alto del reporte de Santa Cruz (sin límites de M0191: la lluvia en 3 horas y el evento). */
 const SC_H = 1030;
@@ -791,7 +797,7 @@ function criticalPanel(points: readonly { mm: number; time: string }[], event: R
   push(text((left + right) / 2, base + 50, storm ? `Horas desde que empezó la tormenta (${hourOf(storm.startTime)} del ${dayOf(storm.startTime)})` : "Horas desde que empieza la tormenta", { size: 14, fill: C.ink3, anchor: "middle" }));
   push(`<text transform="translate(${left - 50} ${(top + base) / 2}) rotate(-90)" font-size="15" fill="${C.ink2}" text-anchor="middle">Lluvia (mm)</text>`);
 
-  // Referencia de 60 mm, entrecortada y suave.
+  // Referencia en lo que pide la curva en 1 h, entrecortada y suave.
   push(`<line x1="${left}" x2="${right}" y1="${y(CRITICAL_REFERENCE_MM)}" y2="${y(CRITICAL_REFERENCE_MM)}" stroke="${STORM_COLORS.reference}" stroke-width="1.2" stroke-dasharray="6 6"/>`);
   push(text(right, y(CRITICAL_REFERENCE_MM) - 6, `${CRITICAL_REFERENCE_MM} mm (referencia)`, { size: 12.5, fill: STORM_COLORS.reference, anchor: "end" }));
   // La curva de umbral, desde cero.
