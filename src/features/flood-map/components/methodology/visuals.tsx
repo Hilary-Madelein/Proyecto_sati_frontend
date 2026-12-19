@@ -392,85 +392,117 @@ export function CurveRaceVisual({ active }: { active: boolean }) {
   );
 }
 
+const startMs = (s: [number, number, number, number]) => Date.UTC(s[0], s[1] - 1, s[2], s[3]);
+
+/** Lo acumulado de una serie horaria, interpolado dentro de cada hora. */
+function accumulator(mm: number[]) {
+  const acc = mm.reduce<number[]>((a, v) => [...a, a[a.length - 1] + v], [0]);
+  const at = (h: number) => {
+    const i = Math.max(0, Math.min(mm.length - 1, Math.floor(h)));
+    return acc[i] + (acc[i + 1] - acc[i]) * (Math.min(h, mm.length) - i);
+  };
+  let cross: number | null = null;
+  for (let h = 0.05; h <= mm.length; h += 0.02) if (at(h) >= criticalMm(h)) { cross = h; break; }
+  const maxPct = Math.round(Math.max(...acc.slice(1).map((v, i) => (v / criticalMm(i + 1)) * 100)));
+  return { acc, at, cross, maxPct };
+}
+
 function CurveRace({ id, active }: { id: EventId; active: boolean }) {
   const ev = RAIN_EVENTS.find((e) => e.id === id)!;
   const [ref, seen] = useSeen<HTMLDivElement>();
-  const n = ev.mm.length;
-  const p = useProgress(active && seen, n * 650);
-  const acc = ev.mm.reduce<number[]>((a, v) => [...a, a[a.length - 1] + v], [0]);
-  const accAt = (t: number) => {
-    const i = Math.min(n - 1, Math.floor(t));
-    return acc[i] + (acc[i + 1] - acc[i]) * (t - i);
-  };
-  // Primer momento en que lo acumulado alcanza la curva.
-  let cross: number | null = null;
-  for (let t = 0.05; t <= n; t += 0.02) if (accAt(t) >= criticalMm(t)) { cross = t; break; }
-  const t = p * n;
-  const crossed = cross !== null && t >= cross;
+  const t0 = Math.min(...ev.series.map((s) => startMs(s.start)));
+  const lines = ev.series.map((s) => ({ ...s, off: (startMs(s.start) - t0) / 3_600_000, n: s.mm.length, ...accumulator(s.mm) }));
+  const total = Math.max(...lines.map((l) => l.off + l.n));
+  const N = Math.max(...lines.map((l) => l.n));
+  const p = useProgress(active && seen, total * 600);
+  const g = p * total;
+  const first = new Date(t0);
+  const origin: [number, number, number, number] = [first.getUTCFullYear(), first.getUTCMonth() + 1, first.getUTCDate(), first.getUTCHours()];
+  const now = clock(origin, g);
+  const state = lines.map((l) => {
+    const h = Math.max(0, Math.min(l.n, g - l.off));
+    const crossed = l.cross !== null && h >= l.cross;
+    return { ...l, h, crossed, pct: h > 0.05 ? Math.round((l.at(h) / criticalMm(h)) * 100) : 0, crossAt: l.cross !== null ? clock(l.start, l.cross) : null };
+  });
+  const firstCross = state.filter((s) => s.crossed).sort((a, b) => a.off + (a.cross ?? 0) - (b.off + (b.cross ?? 0)))[0];
   const W = 760, H = 380, L = 58, R = 20, T = 20, B = 48;
-  const ymax = Math.max(140, Math.ceil((Math.max(acc[n], criticalMm(n)) * 1.12) / 20) * 20);
-  const x = (h: number) => L + (h / n) * (W - L - R);
+  const ymax = Math.max(140, Math.ceil((Math.max(...lines.map((l) => l.acc[l.n]), criticalMm(N)) * 1.1) / 20) * 20);
+  const x = (h: number) => L + (h / N) * (W - L - R);
   const y = (mm: number) => H - B - (mm / ymax) * (H - T - B);
-  const curve = Array.from({ length: 80 }, (_, i) => (n * (i + 1)) / 80).map((h) => `${x(h)},${y(criticalMm(h))}`);
-  const shown = [`${x(0)},${y(0)}`, ...acc.slice(1).map((v, i) => [i + 1, v] as const).filter(([h]) => h <= t).map(([h, v]) => `${x(h)},${y(v)}`), `${x(t)},${y(accAt(t))}`];
-  const now = clock(ev.start, t);
-  const pct = t > 0.05 ? Math.round((accAt(t) / criticalMm(t)) * 100) : 0;
-  const maxPct = Math.round(Math.max(...acc.slice(1).map((v, i) => (v / criticalMm(i + 1)) * 100)));
-  const at = cross !== null ? clock(ev.start, cross) : null;
-  const ticks = Array.from({ length: Math.floor(n / 2) + 1 }, (_, i) => i * 2);
+  const curve = Array.from({ length: 80 }, (_, i) => (N * (i + 1)) / 80).map((h) => `${x(h)},${y(criticalMm(h))}`);
+  const step = ymax > 240 ? 40 : 20;
   return (
     <div ref={ref} className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Tormenta del ${ev.label} frente a la curva de umbral`}>
-        {Array.from({ length: ymax / 20 + 1 }, (_, i) => i * 20).map((mm) => (
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Tormenta del ${ev.label} frente a la curva de umbral, en Miconia y en Puerto Ayora`}>
+        {Array.from({ length: ymax / step + 1 }, (_, i) => i * step).map((mm) => (
           <g key={mm}>
             <line x1={L} x2={W - R} y1={y(mm)} y2={y(mm)} stroke="#e2e8f0" />
             <text x={L - 8} y={y(mm) + 4} textAnchor="end" fontSize="12" fill="#64748b">{mm}</text>
           </g>
         ))}
-        {ticks.map((h) => (
-          <text key={h} x={x(h)} y={H - B + 18} textAnchor="middle" fontSize="12" fill="#64748b">{clock(ev.start, h).time}</text>
+        {Array.from({ length: Math.floor(N / 2) + 1 }, (_, i) => i * 2).map((h) => (
+          <text key={h} x={x(h)} y={H - B + 18} textAnchor="middle" fontSize="12" fill="#64748b">{h} h</text>
         ))}
-        <text x={(L + W - R) / 2} y={H - 8} textAnchor="middle" fontSize="12" fill="#475569">Hora de Galápagos</text>
+        <text x={(L + W - R) / 2} y={H - 8} textAnchor="middle" fontSize="12" fill="#475569">Horas desde que empezó a llover en cada estación</text>
         <text x={16} y={(T + H - B) / 2} textAnchor="middle" fontSize="12" fill="#475569" transform={`rotate(-90 16 ${(T + H - B) / 2})`}>Lluvia acumulada (mm)</text>
-        {/* zona de peligro sobre la curva */}
-        <polygon points={`${x(0)},${y(0)} ${curve.join(" ")} ${x(n)},${y(ymax)} ${x(0)},${y(ymax)}`} fill="#fee2e2" opacity=".55" />
-        <text x={x(n * 0.04)} y={y(ymax) + 18} fontSize="12" fontWeight="700" fill="#b91c1c">Zona de desborde</text>
+        <polygon points={`${x(0)},${y(0)} ${curve.join(" ")} ${x(N)},${y(ymax)} ${x(0)},${y(ymax)}`} fill="#fee2e2" opacity=".55" />
+        <text x={x(N * 0.04)} y={y(ymax) + 18} fontSize="12" fontWeight="700" fill="#b91c1c">Zona de desborde</text>
         <polyline points={curve.join(" ")} fill="none" stroke="#dc2626" strokeWidth="3.5" />
-        <text x={x(n) - 4} y={y(criticalMm(n)) - 8} textAnchor="end" fontSize="12" fontWeight="700" fill="#dc2626">Curva de umbral</text>
-        {/* barras de lluvia por hora */}
-        {ev.mm.map((v, i) => (i + 1 <= t + 0.999 ? <rect key={i} x={x(i) + 2} y={y(0) - v * 1.6} width={x(1) - x(0) - 4} height={v * 1.6} fill="#38bdf8" opacity=".35" /> : null))}
-        <polyline points={shown.join(" ")} fill="none" stroke="#7c3aed" strokeWidth="4" strokeLinejoin="round" />
-        <circle cx={x(t)} cy={y(accAt(t))} r="6" fill="#7c3aed" />
-        {crossed && cross !== null && (
-          <g>
-            <circle cx={x(cross)} cy={y(criticalMm(cross))} r="10" fill="none" stroke="#dc2626" strokeWidth="3">
-              <animate attributeName="r" values="10;22;10" dur="1.4s" repeatCount="indefinite" />
-              <animate attributeName="opacity" values="1;.3;1" dur="1.4s" repeatCount="indefinite" />
-            </circle>
-            <circle cx={x(cross)} cy={y(criticalMm(cross))} r="6" fill="#dc2626" />
-          </g>
-        )}
+        <text x={x(N * 0.12)} y={y(criticalMm(N * 0.12)) - 10} fontSize="12" fontWeight="700" fill="#dc2626" stroke="#fff" strokeWidth="3" paintOrder="stroke">Curva de umbral</text>
+        {state.map((s) => {
+          const pts = [`${x(0)},${y(0)}`, ...s.acc.slice(1).map((v, i) => [i + 1, v] as const).filter(([h]) => h <= s.h).map(([h, v]) => `${x(h)},${y(v)}`), `${x(s.h)},${y(s.at(s.h))}`];
+          return (
+            <g key={s.name}>
+              <polyline points={pts.join(" ")} fill="none" stroke={s.color} strokeWidth="4" strokeLinejoin="round" />
+              {s.h > 0 && <circle cx={x(s.h)} cy={y(s.at(s.h))} r="6" fill={s.color} />}
+              {s.crossed && s.cross !== null && (
+                <g>
+                  <circle cx={x(s.cross)} cy={y(criticalMm(s.cross))} r="10" fill="none" stroke={s.color} strokeWidth="3">
+                    <animate attributeName="r" values="10;22;10" dur="1.4s" repeatCount="indefinite" />
+                    <animate attributeName="opacity" values="1;.3;1" dur="1.4s" repeatCount="indefinite" />
+                  </circle>
+                  <circle cx={x(s.cross)} cy={y(criticalMm(s.cross))} r="6" fill="#dc2626" stroke={s.color} strokeWidth="2" />
+                </g>
+              )}
+            </g>
+          );
+        })}
       </svg>
       <div className="space-y-3 text-[0.85em]">
         <div className="rounded-xl bg-slate-900 p-4 text-white">
           <p className="text-slate-300">{now.day}</p>
           <p className="text-[2.2em] leading-none font-bold tabular-nums">{now.time}</p>
-          <p className="mt-2 text-slate-300">
-            Llevamos <strong className="text-white tabular-nums">{Math.round(accAt(t))} mm</strong> · <strong className="tabular-nums" style={{ color: pct >= 100 ? "#f87171" : "#c4b5fd" }}>{pct} %</strong> de la curva
-          </p>
+          <ul className="mt-3 space-y-1">
+            {state.map((s) => (
+              <li key={s.name} className="flex items-center gap-2">
+                <span className="h-1 w-5 shrink-0 rounded-full" style={{ backgroundColor: s.color === "#1d4ed8" ? "#60a5fa" : "#c4b5fd" }} />
+                <span className="text-slate-300">{s.name.split(" (")[0]}</span>
+                <span className="ml-auto tabular-nums">
+                  <strong>{Math.round(s.at(s.h))} mm</strong> · <strong style={{ color: s.pct >= 100 ? "#f87171" : undefined }}>{s.pct} %</strong>
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
-        {crossed && at ? (
+        {firstCross ? (
           <div className="animate-[fadein_.4s_ease-out] rounded-xl border-2 border-red-500 bg-red-50 p-4 text-red-900">
-            <p className="text-[1.15em] font-bold">¡Cruzó la curva! {at.time} del {at.day}</p>
+            <p className="text-[1.15em] font-bold">¡Cruzó la curva!</p>
+            {state.filter((s) => s.crossed && s.crossAt).map((s) => (
+              <p key={s.name} className="mt-1">
+                <strong>{s.name.split(" (")[0]}:</strong> {s.crossAt!.time} del {s.crossAt!.day}
+              </p>
+            ))}
             <p className="mt-1">Con este criterio, aquí la quebrada se desborda hacia el barrio.</p>
           </div>
         ) : p >= 1 ? (
           <div className="animate-[fadein_.4s_ease-out] rounded-xl border-2 border-emerald-500 bg-emerald-50 p-4 text-emerald-900">
             <p className="text-[1.15em] font-bold">No cruzó la curva</p>
-            <p className="mt-1">Llegó como mucho al {maxPct} %: con este criterio, la quebrada no se desborda.</p>
+            <p className="mt-1">
+              Llegó como mucho al {state.map((s) => `${s.maxPct} % en ${s.name.split(" (")[0]}`).join(" y al ")}: con este criterio, la quebrada no se desborda.
+            </p>
           </div>
         ) : (
-          <p className="rounded-xl bg-white p-4 text-slate-600 ring-1 ring-slate-200">La línea morada suma la lluvia de Puerto Ayora desde que empezó la tormenta.</p>
+          <p className="rounded-xl bg-white p-4 text-slate-600 ring-1 ring-slate-200">Cada línea suma la lluvia de una estación desde que empezó la tormenta: azul, Miconia (parte alta); morada, Puerto Ayora.</p>
         )}
         {p >= 1 && (
           <p className="animate-[fadein_.4s_ease-out] rounded-xl bg-white p-4 text-slate-700 ring-1 ring-slate-200">

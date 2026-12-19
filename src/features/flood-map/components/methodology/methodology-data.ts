@@ -3,7 +3,8 @@
  *
  * Lluvia: hora a hora (mm), hora de Galápagos, desde la primera hora de la tormenta. La
  * tormenta se corta como en el visor: empieza con 1 mm/h y termina tras 3 horas secas.
- * Parte baja = M0191 y, donde no hay dato, EPMAPASC (archivo de 5 min de sati-archivo-lluvia).
+ * Cada estación tiene su propia tormenta (su inicio). Parte alta = Miconia; Puerto Ayora = M0191 y,
+ * donde no hay dato, EPMAPASC (archivo de 5 min de sati-archivo-lluvia).
  * Caudal: modelo HEC-HMS calibrado en La Cascada (m³/s cada 15 min, desde que empieza a crecer).
  * Generado con analisis-galapagos/modelacion_la_cascada/hec_hms (umbral_historicos/lluvia_5min_gal.csv
  * e hidrogramas_eventos_espacial_5min.csv).
@@ -11,13 +12,19 @@
 
 export type EventId = "30oct" | "21nov" | "16dic";
 
+export interface RainSeries {
+  name: string;
+  color: string;
+  /** Inicio de la tormenta en esta estación: [año, mes (1-12), día, hora] de Galápagos. */
+  start: [number, number, number, number];
+  /** Lluvia de cada hora (mm). */
+  mm: number[];
+}
+
 export interface RainEvent {
   id: EventId;
   label: string;
-  /** Inicio de la tormenta en la parte baja: [año, mes (1-12), día, hora] de Galápagos. */
-  start: [number, number, number, number];
-  /** Lluvia de cada hora en la parte baja (mm). */
-  mm: number[];
+  series: [RainSeries, RainSeries];
   /** Lo que pasó de verdad. */
   observed: string;
   flooded: boolean;
@@ -27,24 +34,30 @@ export const RAIN_EVENTS: RainEvent[] = [
   {
     id: "30oct",
     label: "30 de octubre",
-    start: [2026, 10, 30, 16],
-    mm: [19.1, 18.0, 1.8, 2.2, 7.4, 0.3, 29.2, 26.1, 36.8, 34.9, 13.8, 1.6],
+    series: [
+      { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 10, 30, 14], mm: [8.7, 28.7, 14.0, 9.6, 13.0, 46.4, 63.0, 50.3, 40.1, 18.1, 14.2, 21.8, 18.1, 6.6, 4.8, 3.0] },
+      { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 10, 30, 16], mm: [19.1, 18.0, 1.8, 2.2, 7.4, 0.3, 29.2, 26.1, 36.8, 34.9, 13.8, 1.6] },
+    ],
     observed: "Hubo poca agua hacia las 21:00 y la inundación fuerte hacia la 01:00 del 31.",
     flooded: true,
   },
   {
     id: "21nov",
     label: "21 de noviembre",
-    start: [2026, 11, 20, 19],
-    mm: [2.3, 4.3, 2.0, 8.4, 0.0, 1.5, 0.0, 24.9, 29.7, 37.3, 12.5, 10.4, 23.6, 43.2, 15.0, 3.8, 3.1, 0.2, 0.0, 2.8, 5.5],
+    series: [
+      { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 11, 20, 20], mm: [4.6, 5.1, 5.8, 2.8, 0.0, 36.8, 36.1, 18.0, 16.0, 3.8, 3.3, 7.2, 21.5, 20.4, 6.2, 4.1, 1.8, 0.0, 0.0, 2.5] },
+      { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 11, 20, 19], mm: [2.3, 4.3, 2.0, 8.4, 0.0, 1.5, 0.0, 24.9, 29.7, 37.3, 12.5, 10.4, 23.6, 43.2, 15.0, 3.8, 3.1, 0.2, 0.0, 2.8, 5.5] },
+    ],
     observed: "El barrio se inundó en la madrugada, menos que el 30 de octubre. La hora exacta está por confirmar.",
     flooded: true,
   },
   {
     id: "16dic",
     label: "16 de diciembre",
-    start: [2026, 12, 16, 5],
-    mm: [1.2, 5.7, 9.6, 5.4, 2.1, 1.4, 0.0, 0.0, 0.1, 0.7, 12.1, 6.3, 3.3, 0.1, 1.0, 7.6, 1.1],
+    series: [
+      { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 12, 16, 7], mm: [2.0, 1.0, 3.1, 1.0, 0.0, 6.1, 57.9, 8.7, 14.9, 7.4, 0.8, 0.2, 0.8, 6.3, 8.7, 2.0] },
+      { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 12, 16, 5], mm: [1.2, 5.7, 9.6, 5.4, 2.1, 1.4, 0.0, 0.0, 0.1, 0.7, 12.1, 6.3, 3.3, 0.1, 1.0, 7.6, 1.1] },
+    ],
     observed: "Llovió fuerte en la parte alta y bajó agua por la quebrada, pero no se desbordó.",
     flooded: false,
   },
