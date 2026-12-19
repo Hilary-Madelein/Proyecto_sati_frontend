@@ -107,7 +107,7 @@ export function IslandVisual() {
   ];
   return (
     <figure>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Corte de la isla Santa Cruz: la lluvia de la parte alta baja por la quebrada hasta el barrio La Cascada">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Corte de la isla Santa Cruz: la lluvia de la parte alta baja por La Cascada hasta el barrio">
         <defs>
           <linearGradient id="iv-sky" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#e0f2fe" /><stop offset="1" stopColor="#f8fafc" /></linearGradient>
           <linearGradient id="iv-land" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stopColor="#a3a380" /><stop offset=".18" stopColor="#65a30d" /><stop offset=".6" stopColor="#3f6212" /><stop offset="1" stopColor="#365314" /></linearGradient>
@@ -492,13 +492,13 @@ function CurveRace({ id, active }: { id: EventId; active: boolean }) {
                 <strong>{s.name.split(" (")[0]}:</strong> {s.crossAt!.time} del {s.crossAt!.day}
               </p>
             ))}
-            <p className="mt-1">Con este criterio, aquí la quebrada se desborda hacia el barrio.</p>
+            <p className="mt-1">Con este criterio, aquí La Cascada se desborda hacia el barrio.</p>
           </div>
         ) : p >= 1 ? (
           <div className="animate-[fadein_.4s_ease-out] rounded-xl border-2 border-emerald-500 bg-emerald-50 p-4 text-emerald-900">
             <p className="text-[1.15em] font-bold">No cruzó la curva</p>
             <p className="mt-1">
-              Llegó como mucho al {state.map((s) => `${s.maxPct} % en ${s.name.split(" (")[0]}`).join(" y al ")}: con este criterio, la quebrada no se desborda.
+              Llegó como mucho al {state.map((s) => `${s.maxPct} % en ${s.name.split(" (")[0]}`).join(" y al ")}: con este criterio, La Cascada no se desborda.
             </p>
           </div>
         ) : (
@@ -562,12 +562,12 @@ function ModelFlow({ id, active }: { id: EventId; active: boolean }) {
       <div className="flex flex-wrap items-center gap-2 text-[0.8em]">
         <Stage on={p > 0}>Lluvia de las estaciones</Stage>
         <span className="text-slate-400">→</span>
-        <Stage on={p > 0.15}>Agua en la quebrada · HEC-HMS</Stage>
+        <Stage on={p > 0.15}>Agua en La Cascada · HEC-HMS</Stage>
         <span className="text-slate-400">→</span>
         <Stage on={crossed}>Agua en las calles · HEC-RAS</Stage>
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Agua que baja por la quebrada según el modelo">
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Agua que baja por La Cascada según el modelo">
           {[0, 50, 100, 150, 200, 250, 300].map((v) => (
             <g key={v}>
               <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="#e2e8f0" />
@@ -577,8 +577,8 @@ function ModelFlow({ id, active }: { id: EventId; active: boolean }) {
           {hours.map((i) => (
             <text key={i} x={x(i)} y={H - B + 18} textAnchor="middle" fontSize="12" fill="#64748b">{i / 4} h</text>
           ))}
-          <text x={(L + W - R) / 2} y={H - 8} textAnchor="middle" fontSize="12" fill="#475569">Horas desde que la quebrada empieza a crecer</text>
-          <text x={16} y={(T + H - B) / 2} textAnchor="middle" fontSize="12" fill="#475569" transform={`rotate(-90 16 ${(T + H - B) / 2})`}>Agua en la quebrada (m³/s)</text>
+          <text x={(L + W - R) / 2} y={H - 8} textAnchor="middle" fontSize="12" fill="#475569">Horas desde que La Cascada empieza a crecer</text>
+          <text x={16} y={(T + H - B) / 2} textAnchor="middle" fontSize="12" fill="#475569" transform={`rotate(-90 16 ${(T + H - B) / 2})`}>Agua en La Cascada (m³/s)</text>
           <rect x={L} y={y(ymax)} width={W - L - R} height={y(MODEL_OVERFLOW) - y(ymax)} fill="#fee2e2" opacity=".55" />
           <line x1={L} x2={W - R} y1={y(MODEL_OVERFLOW)} y2={y(MODEL_OVERFLOW)} stroke="#dc2626" strokeWidth="2.5" strokeDasharray="8 6" />
           <text x={L + 8} y={y(MODEL_OVERFLOW) - 8} fontSize="12" fontWeight="700" fill="#dc2626">Desde aquí se desborda (~{MODEL_OVERFLOW} m³/s)</text>
@@ -597,13 +597,13 @@ function ModelFlow({ id, active }: { id: EventId; active: boolean }) {
         </svg>
         <div className="space-y-3 text-[0.85em]">
           <div className="rounded-xl bg-slate-900 p-4 text-white">
-            <p className="text-slate-300">Agua que baja por la quebrada</p>
+            <p className="text-slate-300">Agua que baja por La Cascada</p>
             <p className="text-[2.2em] leading-none font-bold tabular-nums">{Math.round(qAt(t))} m³/s</p>
           </div>
           {crossed ? (
             <div className="animate-[fadein_.4s_ease-out] rounded-xl border-2 border-red-500 bg-red-50 p-4 text-red-900">
               <p className="text-[1.15em] font-bold">¡Pasó la línea roja!</p>
-              <p className="mt-1">Con este modelo, aquí la quebrada se desborda hacia el barrio.</p>
+              <p className="mt-1">Con este modelo, aquí La Cascada se desborda hacia el barrio.</p>
             </div>
           ) : p >= 1 ? (
             <div className="animate-[fadein_.4s_ease-out] rounded-xl border-2 border-emerald-500 bg-emerald-50 p-4 text-emerald-900">

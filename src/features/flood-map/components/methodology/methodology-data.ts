@@ -58,7 +58,7 @@ export const RAIN_EVENTS: RainEvent[] = [
       { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 12, 16, 7], mm: [2.0, 1.0, 3.1, 1.0, 0.0, 6.1, 57.9, 8.7, 14.9, 7.4, 0.8, 0.2, 0.8, 6.3, 8.7, 2.0] },
       { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 12, 16, 5], mm: [1.2, 5.7, 9.6, 5.4, 2.1, 1.4, 0.0, 0.0, 0.1, 0.7, 12.1, 6.3, 3.3, 0.1, 1.0, 7.6, 1.1] },
     ],
-    observed: "Llovió fuerte en la parte alta y bajó agua por la quebrada, pero no se desbordó.",
+    observed: "Llovió fuerte en la parte alta y bajó agua por La Cascada, pero no se desbordó.",
     flooded: false,
   },
 ];

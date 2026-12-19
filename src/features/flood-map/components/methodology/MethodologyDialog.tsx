@@ -203,7 +203,7 @@ const SLIDES: Slide[] = [
     body: () => (
       <>
         <p className="mb-3 max-w-3xl leading-relaxed">
-          En los desbordes de 2026, el agua que entró a Puerto Ayora bajó de la parte alta por la quebrada de <strong>La Cascada</strong>.
+          En los desbordes de 2026, el agua que entró a Puerto Ayora bajó de la parte alta por <strong>La Cascada</strong>.
         </p>
         <IslandVisual />
       </>
@@ -231,7 +231,7 @@ const SLIDES: Slide[] = [
   },
   {
     kicker: "Cómo lo estamos comprobando",
-    title: "Un modelo de la quebrada y del barrio",
+    title: "Un modelo de La Cascada y del barrio",
     body: (_big, active) => <ModelFlowVisual active={active} />,
   },
   {
@@ -282,7 +282,7 @@ function Video({ src, poster, big, active }: { src: string; poster: string; big:
       >
         <source src={src} type="video/mp4" />
       </video>
-      <p className="text-[0.75em] text-slate-500">Arriba, el agua en el barrio; abajo, la lluvia y el agua que baja por la quebrada.</p>
+      <p className="text-[0.75em] text-slate-500">Arriba, la profundidad del agua en el barrio. Abajo, la lluvia y el agua que baja por La Cascada: cuando pasa la línea roja, se desborda hacia las casas.</p>
     </div>
   );
 }
