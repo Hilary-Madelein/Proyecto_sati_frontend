@@ -7,7 +7,7 @@ import { ResponsivePanel } from "@/components/shared/ResponsivePanel";
 import { FloatingButton } from "@/components/ui/FloatingButton";
 import { IconTile } from "@/components/ui/IconTile";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { AlertTriangleIcon, CircleDotIcon, HistoryIcon, LayersIcon } from "@/components/ui/icons";
+import { AlertTriangleIcon, CircleDotIcon, CloudRainIcon, HistoryIcon, LayersIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
 import {
@@ -76,6 +76,7 @@ import { SeaTemperatureLegend } from "./map/SeaTemperatureLegend";
 import { ParishAlertPanel } from "./panels/ParishAlertPanel";
 import { RoadClosuresPanel } from "./panels/RoadClosuresPanel";
 import { ActionsTimelineDialog } from "./timeline/ActionsTimelineDialog";
+import { MethodologyDialog } from "./methodology/MethodologyDialog";
 import { EventsPerDayWidget } from "./panels/EventsPerDayWidget";
 import { CriticalEventsPanel, EventsExpandButton } from "./panels/CriticalEventsPanel";
 import { RISK_COMPONENT_ICONS, RiskComponentBar } from "./navigation/RiskComponentBar";
@@ -191,6 +192,7 @@ export function FloodMonitor({ data }: { data: FloodMapData }) {
   // Línea de tiempo de las acciones preventivas y de respuesta del MIT (ventana aparte), y la
   // acción que se ubica en ella al abrirla desde su ficha en el mapa.
   const [showTimeline, setShowTimeline] = useState(false);
+  const [showMethodology, setShowMethodology] = useState(false);
   const [timelineFocus, setTimelineFocus] = useState<string | null>(null);
   const openTimeline = (focusKey: string | null = null) => {
     setTimelineFocus(focusKey);
@@ -798,7 +800,7 @@ export function FloodMonitor({ data }: { data: FloodMapData }) {
 
   return (
     <div className="flex size-full flex-col">
-      <RiskComponentBar value={riskTab} onSelect={selectRiskComponent} activeCounts={activeCounts} onOpenTimeline={() => openTimeline()} />
+      <RiskComponentBar value={riskTab} onSelect={selectRiskComponent} activeCounts={activeCounts} onOpenTimeline={() => openTimeline()} onOpenMethodology={() => setShowMethodology(true)} />
       {/* El mapa y todo lo que flota sobre él se ubican respecto de esta área, debajo de la barra. */}
       {/* El resumen, a un lado del mapa: desplegado, en pantallas grandes corre el mapa (no lo tapa). */}
       <div className="flex min-h-0 flex-1">
@@ -1231,6 +1233,8 @@ export function FloodMonitor({ data }: { data: FloodMapData }) {
           focusKey={timelineFocus}
         />
 
+        <MethodologyDialog open={showMethodology} onClose={() => setShowMethodology(false)} />
+
         {/*
           Eventos por día (plegado al inicio), a todo lo ancho de su franja.
           Celular y tablet: abajo, sobre la barra de Capas · Eventos · Acciones (arriba
@@ -1285,6 +1289,11 @@ export function FloodMonitor({ data }: { data: FloodMapData }) {
             <MobileBarButton onClick={() => openTimeline()}>
               <HistoryIcon className="size-4 text-emerald-700" />
               Acciones
+            </MobileBarButton>
+            <span aria-hidden="true" className="my-1.5 w-px bg-slate-200" />
+            <MobileBarButton onClick={() => setShowMethodology(true)}>
+              <CloudRainIcon className="size-4 text-sky-700" />
+              Método
             </MobileBarButton>
           </nav>
         )}

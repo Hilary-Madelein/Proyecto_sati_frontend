@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { AlertTriangleIcon, HistoryIcon, MapPinIcon, RefreshIcon, ShieldIcon } from "@/components/ui/icons";
+import { AlertTriangleIcon, CloudRainIcon, HistoryIcon, MapPinIcon, RefreshIcon, ShieldIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
 import { RISK_COMPONENTS } from "../../constants";
 import type { RiskComponentId } from "../../types";
@@ -28,15 +28,17 @@ interface RiskComponentBarProps {
   activeCounts: Record<RiskComponentId, number>;
   /** Abre la línea de tiempo de acciones del MIT (botón a la derecha, en escritorio; en celular está en la barra inferior). */
   onOpenTimeline: () => void;
+  /** Abre la metodología de la alerta de Galápagos (igual que la línea de tiempo: en celular, en la barra inferior). */
+  onOpenMethodology: () => void;
 }
 
 /**
  * Navegación principal de la herramienta: Amenaza · Exposición · Preparación ·
  * Respuesta. Elegir uno muestra sus capas en el panel de capas; las capas ya
  * encendidas de los demás siguen en el mapa, así se cruzan entre componentes.
- * A la derecha, la línea de tiempo de acciones.
+ * A la derecha, la línea de tiempo de acciones y la metodología de la alerta de Galápagos.
  */
-export function RiskComponentBar({ value, onSelect, activeCounts, onOpenTimeline }: RiskComponentBarProps) {
+export function RiskComponentBar({ value, onSelect, activeCounts, onOpenTimeline, onOpenMethodology }: RiskComponentBarProps) {
   return (
     <nav aria-label="Componentes de la gestión del riesgo" className="relative z-1200 shrink-0 border-b border-slate-200 bg-white shadow-sm">
       <div className="mx-auto flex max-w-[84rem] items-center gap-4 px-2 py-1.5 sm:px-4 sm:py-2">
@@ -107,6 +109,20 @@ export function RiskComponentBar({ value, onSelect, activeCounts, onOpenTimeline
             <HistoryIcon className="size-4" />
           </span>
           <span className="text-sm font-semibold whitespace-nowrap">Línea de tiempo</span>
+        </button>
+        <button
+          type="button"
+          onClick={onOpenMethodology}
+          title="Cómo funciona la alerta de lluvia en Galápagos, con las animaciones de las inundaciones"
+          className="group hidden shrink-0 items-center gap-2 rounded-xl px-2 py-2 text-slate-600 transition hover:bg-sky-50 hover:text-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 lg:flex"
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-sky-700 text-white shadow-sm shadow-sky-700/30">
+            <CloudRainIcon className="size-4" />
+          </span>
+          <span className="text-sm leading-tight font-semibold">
+            Metodología
+            <span className="block text-[11px] font-normal text-slate-500">Alerta Galápagos</span>
+          </span>
         </button>
       </div>
     </nav>
