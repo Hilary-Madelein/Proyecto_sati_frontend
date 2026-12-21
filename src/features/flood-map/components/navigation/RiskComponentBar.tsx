@@ -120,7 +120,7 @@ export function RiskComponentBar({ value, onSelect, activeCounts, onOpenTimeline
             <CloudRainIcon className="size-4" />
           </span>
           <span className="text-sm leading-tight font-semibold">
-            Metodología
+            SAT
             <span className="block text-[11px] font-normal text-slate-500">Alerta Galápagos</span>
           </span>
         </button>

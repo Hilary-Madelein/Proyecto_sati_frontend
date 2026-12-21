@@ -1293,7 +1293,7 @@ export function FloodMonitor({ data }: { data: FloodMapData }) {
             <span aria-hidden="true" className="my-1.5 w-px bg-slate-200" />
             <MobileBarButton onClick={() => setShowMethodology(true)}>
               <CloudRainIcon className="size-4 text-sky-700" />
-              Método
+              SAT
             </MobileBarButton>
           </nav>
         )}
