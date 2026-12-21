@@ -5,7 +5,7 @@ import { AlertTriangleIcon, DownloadIcon, WavesIcon } from "@/components/ui/icon
 import { formatHour } from "@/lib/format";
 import { satiClientGet } from "@/lib/api/sati-client";
 import { STATION_HOURLY_BAR_COLOR } from "../../constants";
-import { stationForecast } from "../../galapagos-forecast";
+import { forecastLevel, stationForecast } from "../../galapagos-forecast";
 import { CRITICAL_REFERENCE_MM, SCENARIO_LABELS, criticalMm, downloadGalapagosReport, eventPeak3h, triggerText, SANTA_CRUZ_NETWORK_RULE, type SantaCruzNetwork, stormHourTime, stormMass, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
 import type { WeatherStationHour } from "../../types";
 
@@ -307,6 +307,7 @@ export function GalapagosStationDetails({
       {station.forecast && station.forecast.hours.length > 0 && (
         <div>
           <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Próximas 24 h · pronóstico</p>
+          <ForecastLevelChip code={station.code} forecast={station.forecast} />
           <p className="text-[10px] text-slate-500">
             {station.forecast.expected ? (
               <>
@@ -458,6 +459,19 @@ function EventStat({ event }: { event: RainEvent | null }) {
 const FORECAST_COLOR = "#64748b";
 
 /** Las cifras del pronóstico: lo de las próximas 3 y 6 horas y la hora más lluviosa (mediana de los modelos). */
+const LEVEL_STYLE = { "sin lluvia": "bg-slate-100 text-slate-700", lluvia: "bg-sky-100 text-sky-800", "lluvia fuerte": "bg-red-100 text-red-800" } as const;
+
+/** Sin lluvia, lluvia o lluvia fuerte (20 mm o más) en 24 horas, según ECMWF AIFS corregido para la estación. */
+function ForecastLevelChip({ code, forecast }: { code: string; forecast: RainForecast }) {
+  const level = forecastLevel(code, forecast);
+  if (!level) return null;
+  return (
+    <p className="my-1 text-xs" title="ECMWF AIFS corregido con lo medido en la estación. Lluvia fuerte: 20 mm o más en 24 horas.">
+      <span className={`rounded px-1.5 py-0.5 font-semibold ${LEVEL_STYLE[level]}`}>{level[0].toUpperCase() + level.slice(1)}</span>
+    </p>
+  );
+}
+
 function ForecastFigures({ forecast }: { forecast: RainForecast }) {
   const hours = forecastHours(forecast);
   const sum = (count: number) => hours.slice(0, count).reduce((total, hour) => total + hour.mm, 0);

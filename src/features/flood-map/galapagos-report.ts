@@ -50,6 +50,8 @@ export interface RainForecast {
   lowMm: number;
   highMm: number;
   source?: string;
+  /** Lluvia de ECMWF AIFS sola en las 24 horas (mm), para el nivel del pronóstico (ver forecastLevel). */
+  aifsMm?: number | null;
   /**
    * El pronóstico ajustado con lo que midió la estación cuando los modelos daban algo parecido
    * (manda el pronóstico; el registro pesa poco): total, rango y cada hora. null sin registro suficiente.

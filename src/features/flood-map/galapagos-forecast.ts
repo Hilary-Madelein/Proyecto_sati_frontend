@@ -94,7 +94,9 @@ async function modelForecast(lat: number, lng: number, after: number): Promise<R
   });
   const totals = series.filter((values) => values.filter(valid).length >= times.length * 0.9).map((values) => values.filter(valid).reduce((sum, mm) => sum + mm, 0));
   if (hours.length === 0 || totals.length === 0) return null;
-  return { hours, totalMm: round1(median(totals)), lowMm: round1(Math.min(...totals)), highMm: round1(Math.max(...totals)), source: "Open-Meteo (ECMWF AIFS, NOAA AIGFS y Météo-France)" };
+  const aifs = series[0].filter(valid);
+  const aifsMm = aifs.length >= times.length * 0.9 ? round1(aifs.reduce((sum, mm) => sum + mm, 0)) : null;
+  return { hours, totalMm: round1(median(totals)), lowMm: round1(Math.min(...totals)), highMm: round1(Math.max(...totals)), source: "Open-Meteo (ECMWF AIFS, NOAA AIGFS y Météo-France)", aifsMm };
 }
 
 /** Lo esperado: `MODEL_WEIGHT` del pronóstico y el resto de lo que midió la estación en situaciones parecidas. */
@@ -115,6 +117,28 @@ function calibrate(code: string, forecast: RainForecast, last3hMm: number): Rain
     modelWeight: w,
     hours: forecast.hours.map((hour, index) => ({ time: hour.time, mm: round1(w * hour.mm + (1 - w) * ((expected.p50 * weights[index]) / weightSum)) })),
   };
+}
+
+/*
+ * Nivel del pronóstico de 24 horas (21/12/2026): la lluvia de ECMWF AIFS por un factor de cada estación
+ * (lo medido entre lo pronosticado, 23/08 al 19/12/2026). Fue el modelo público que mejor acertó en
+ * Galápagos: así corregido acierta si llueve o no 81 de cada 100 días y detecta 71 de cada 100 días de 20 mm
+ * o más, con 3 de cada 10 avisos falsos (paper_2027/exploracion/C_pronosticos/j_galapagos_combinado.py).
+ * Copia en proyecto_sati_backend/src/modules/galapagos-rain/forecast-calibration.ts.
+ */
+const AIFS_FACTOR: Readonly<Record<string, number>> = { "AW-MICONIA": 6.5, "AW-MANZANILLO": 6.5, M0191: 3.8, "AW-EPMAPASC": 2.7, M0221: 2.7 };
+/** Lluvia corregida en 24 h desde la que hay «lluvia» y «lluvia fuerte» (mm). */
+const RAIN_MM = 1;
+const HEAVY_MM = 20;
+
+export type ForecastLevel = "sin lluvia" | "lluvia" | "lluvia fuerte";
+
+/** El nivel de las próximas 24 horas en la estación, o null si no hay factor o falta AIFS. */
+export function forecastLevel(code: string, forecast: RainForecast | null | undefined): ForecastLevel | null {
+  const factor = AIFS_FACTOR[code];
+  if (!factor || typeof forecast?.aifsMm !== "number") return null;
+  const mm = forecast.aifsMm * factor;
+  return mm >= HEAVY_MM ? "lluvia fuerte" : mm >= RAIN_MM ? "lluvia" : "sin lluvia";
 }
 
 export interface ForecastStation {
