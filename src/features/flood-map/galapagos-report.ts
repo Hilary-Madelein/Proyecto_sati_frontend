@@ -445,7 +445,7 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
 
   // El umbral de inundación, debajo de todo.
   const points = now.filter((point): point is { hour: number; accumulatedMm: number; mm: number; time: string } => point.mm != null && Boolean(point.time));
-  push(criticalPanel(points, event, input.marks, height + 30, left, right, input.island));
+  push(criticalPanel(points, event, input.marks, height + 30, left, right, input.island, forecast));
   const full = height + CRITICAL_PANEL;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${full}" viewBox="0 0 ${W} ${full}" font-family="${FONT}"><rect width="${W}" height="${full}" fill="${C.surface}"/>${parts.join("")}</svg>`;
 }
@@ -647,7 +647,7 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
 
   // Umbral de inundación de La Cascada (parte baja): dónde vamos frente a la curva.
   const height = santaCruzReportHeight() + extra;
-  push(criticalPanel(points, input.event, input.marks, SC_H - 170 + extra, left, right, input.island));
+  push(criticalPanel(points, input.event, input.marks, SC_H - 170 + extra, left, right, input.island, input.forecast));
 
   // Pie
   const foot: string[] = [];
@@ -750,6 +750,15 @@ export function stormMass(points: readonly { mm: number; time: string }[], event
 /** La hora (ISO 8601) de una hora de la tormenta, contando desde 1. */
 export const stormHourTime = (storm: StormMass, hour: number) => new Date(Date.parse(storm.startTime) + (hour - 1) * 3_600_000).toISOString();
 
+/**
+ * Lo pronosticado a continuación de la tormenta, en horas desde que empezó; sin tormenta en curso,
+ * desde cero y desde la primera hora pronosticada. Vacío sin pronóstico.
+ */
+export function stormForecast(storm: StormMass | null, forecast: RainForecast | null | undefined): { hour: number; mm: number }[] {
+  const from = storm ? { hour: storm.mass.length, mm: storm.mass.at(-1) ?? 0 } : { hour: 0, mm: 0 };
+  return forecastCurve(forecast, storm?.startTime ?? forecast?.hours[0]?.time, from, Infinity);
+}
+
 /** Colores del gráfico del umbral: acumulado de la tormenta y lluvia máxima en horas seguidas. */
 const STORM_COLORS = { mass: "#7c3aed", max: "#1d4ed8", reference: "#9ca3af" };
 
@@ -758,10 +767,11 @@ const STORM_COLORS = { mass: "#7c3aed", max: "#1d4ed8", reference: "#9ca3af" };
  * su inicio (morado) y lo máximo que llovió en 1 a 24 horas seguidas (cuadrados). Si un cuadrado pasa
  * la curva, se inunda. Sirve para cualquier tormenta: no depende de la hora en que empezó.
  */
-function criticalPanel(points: readonly { mm: number; time: string }[], event: RainEvent | null | undefined, marks: GalapagosReportInput["marks"], y0: number, left: number, right: number, island: string): string {
+function criticalPanel(points: readonly { mm: number; time: string }[], event: RainEvent | null | undefined, marks: GalapagosReportInput["marks"], y0: number, left: number, right: number, island: string, forecast?: RainForecast | null): string {
   const parts: string[] = [];
   const push = (part: string) => parts.push(part);
   const storm = stormMass(points, event);
+  const ahead = stormForecast(storm, forecast);
   const percent = storm ? Math.round(storm.share * 100) : 0;
   // Neutro: no es la alerta (que manda arriba); solo rojo si cruzó la curva.
   const color = percent >= 100 ? "#dc2626" : C.ink;
@@ -782,8 +792,8 @@ function criticalPanel(points: readonly { mm: number; time: string }[], event: R
   const top = y0 + 150;
   const base = y0 + 400;
   const hours = storm?.mass.length ?? 0;
-  const span = Math.max(24, Math.ceil((hours + 1) / 6) * 6);
-  const max = Math.max(150, criticalMm(span), ...(storm?.mass ?? []), ...(storm?.maxByDuration ?? [])) * 1.1;
+  const span = Math.max(24, Math.ceil((hours + 1) / 6) * 6, Math.ceil((ahead.at(-1)?.hour ?? 0) / 6) * 6);
+  const max = Math.max(150, criticalMm(span), ahead.at(-1)?.mm ?? 0, ...(storm?.mass ?? []), ...(storm?.maxByDuration ?? [])) * 1.1;
   const { step } = axis(max / 1.12);
   const x = (hour: number) => left + (hour / span) * (right - left);
   const y = (mm: number) => base - (mm / max) * (base - top);
@@ -796,7 +806,7 @@ function criticalPanel(points: readonly { mm: number; time: string }[], event: R
     push(text(x(hour), base + 24, `${hour} h`, { size: 13.5, fill: C.ink2, anchor: "middle" }));
   }
   push(`<line x1="${left}" x2="${right}" y1="${base}" y2="${base}" stroke="#bdbcb6"/>`);
-  push(text((left + right) / 2, base + 50, storm ? `Horas desde que empezó la tormenta (${hourOf(storm.startTime)} del ${dayOf(storm.startTime)})` : "Horas desde que empieza la tormenta", { size: 14, fill: C.ink3, anchor: "middle" }));
+  push(text((left + right) / 2, base + 50, storm ? `Horas desde que empezó la tormenta (${hourOf(storm.startTime)} del ${dayOf(storm.startTime)})` : ahead.length ? "Horas desde ahora" : "Horas desde que empieza la tormenta", { size: 14, fill: C.ink3, anchor: "middle" }));
   push(`<text transform="translate(${left - 50} ${(top + base) / 2}) rotate(-90)" font-size="15" fill="${C.ink2}" text-anchor="middle">Lluvia (mm)</text>`);
 
   // Referencia en lo que pide la curva en 1 h, entrecortada y suave.
@@ -824,13 +834,17 @@ function criticalPanel(points: readonly { mm: number; time: string }[], event: R
     }
   }
 
+  if (ahead.length) push(`<polyline points="${ahead.map((point) => `${x(point.hour).toFixed(1)},${y(point.mm).toFixed(1)}`).join(" ")}" fill="none" stroke="${C.ink3}" stroke-width="3.5" stroke-dasharray="3 6" stroke-linecap="round"/>`);
+
   // Leyenda.
   const legend: [string, string][] = [["Curva de umbral", "curve"], ["Acumulado de la tormenta", "mass"], ["Lluvia máxima en horas seguidas", "max"]];
+  if (ahead.length) legend.push([`Pronóstico: ~${fmt(ahead.at(-1)!.mm, 0)} mm`, "forecast"]);
   legend.forEach(([label, kind], index) => {
     const ly = top + 18 + index * 24;
     const lx = left + 16;
     if (kind === "curve") push(`<line x1="${lx}" x2="${lx + 30}" y1="${ly}" y2="${ly}" stroke="${C.upper}" stroke-width="3" stroke-dasharray="8 5"/>`);
     if (kind === "mass") push(`<line x1="${lx}" x2="${lx + 30}" y1="${ly}" y2="${ly}" stroke="${STORM_COLORS.mass}" stroke-width="3.5"/>`);
+    if (kind === "forecast") push(`<line x1="${lx}" x2="${lx + 30}" y1="${ly}" y2="${ly}" stroke="${C.ink3}" stroke-width="3.5" stroke-dasharray="3 6" stroke-linecap="round"/>`);
     if (kind === "max") push(`<rect x="${lx + 9}" y="${ly - 6}" width="12" height="12" fill="${STORM_COLORS.max}"/>`);
     push(text(lx + 42, ly + 5, label, { size: 14.5, fill: C.ink2, halo: true }));
   });

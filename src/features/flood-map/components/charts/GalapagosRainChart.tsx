@@ -6,7 +6,7 @@ import { formatHour } from "@/lib/format";
 import { satiClientGet } from "@/lib/api/sati-client";
 import { STATION_HOURLY_BAR_COLOR } from "../../constants";
 import { forecastLevel, stationForecast } from "../../galapagos-forecast";
-import { CRITICAL_REFERENCE_MM, SCENARIO_LABELS, criticalMm, downloadGalapagosReport, eventPeak3h, triggerText, SANTA_CRUZ_NETWORK_RULE, type SantaCruzNetwork, stormHourTime, stormMass, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
+import { CRITICAL_REFERENCE_MM, SCENARIO_LABELS, criticalMm, downloadGalapagosReport, eventPeak3h, triggerText, SANTA_CRUZ_NETWORK_RULE, type SantaCruzNetwork, stormForecast, stormHourTime, stormMass, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
 import type { WeatherStationHour } from "../../types";
 
 /**
@@ -1082,16 +1082,17 @@ function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
   const { height, top, right, bottom, left } = DURATION;
   const points = (station.twoDays ?? []).filter((point): point is { hour: number; accumulatedMm: number; mm: number; time: string } => point.mm != null && Boolean(point.time));
   const storm = stormMass(points, station.event);
+  const ahead = stormForecast(storm, station.forecast);
   const hours = storm?.mass.length ?? 0;
-  const span = Math.max(24, Math.ceil((hours + 1) / 6) * 6);
-  const max = Math.max(criticalMm(span), ...(storm?.mass ?? []), ...(storm?.maxByDuration ?? [])) * 1.12;
+  const span = Math.max(24, Math.ceil((hours + 1) / 6) * 6, Math.ceil((ahead.at(-1)?.hour ?? 0) / 6) * 6);
+  const max = Math.max(criticalMm(span), ahead.at(-1)?.mm ?? 0, ...(storm?.mass ?? []), ...(storm?.maxByDuration ?? [])) * 1.12;
   const plotRight = WIDTH - right;
   const baseline = height - bottom;
   const x = (hour: number) => left + (hour / span) * (plotRight - left);
   const y = (mm: number) => top + (1 - mm / max) * (baseline - top);
   const curve = Array.from({ length: span * 4 + 1 }, (_, index) => `${x(index / 4)},${y(criticalMm(index / 4))}`).join(" ");
   const percent = storm ? Math.round(storm.share * 100) : 0;
-  const ticks = span > 36 ? [0, 12, 24, 36, 48].filter((hour) => hour <= span) : [0, 6, 12, 18, 24, 30, 36].filter((hour) => hour <= span);
+  const ticks = span > 36 ? [0, 12, 24, 36, 48, 60, 72].filter((hour) => hour <= span) : [0, 6, 12, 18, 24, 30, 36].filter((hour) => hour <= span);
   const cross = storm?.cross ?? null;
 
   return (
@@ -1110,6 +1111,7 @@ function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
             {cross && <circle cx={x(cross.duration)} cy={y(storm.maxByDuration[cross.duration - 1])} r={5} fill="none" stroke={COLORS.upper} strokeWidth={1.2} />}
           </>
         )}
+        {ahead.length > 0 && <polyline points={ahead.map((point) => `${x(point.hour)},${y(point.mm)}`).join(" ")} fill="none" stroke={COLORS.forecast} strokeWidth={2.2} strokeDasharray="2 3" strokeLinecap="round" />}
         {ticks.map((hour) => (
           <g key={hour}>
             <line x1={x(hour)} x2={x(hour)} y1={baseline} y2={baseline + 3} stroke={COLORS.text} />
@@ -1119,7 +1121,7 @@ function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
           </g>
         ))}
       </svg>
-      <p className="text-center text-[10px] text-slate-500">Horas desde que empezó la tormenta{storm ? ` (${recordHourLabel(storm.startTime)})` : ""}</p>
+      <p className="text-center text-[10px] text-slate-500">{storm ? `Horas desde que empezó la tormenta (${recordHourLabel(storm.startTime)})` : ahead.length > 0 ? "Horas desde ahora" : "Horas desde que empezó la tormenta"}</p>
 
       <ul className="mt-1 space-y-0.5 text-[11px] text-slate-600">
         <Key color={COLORS.upper} dashed>
@@ -1136,6 +1138,11 @@ function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
             </>
           )}
         </Key>
+        {ahead.length > 0 && (
+          <Key color={COLORS.forecast} dashed>
+            Pronóstico: <strong className="text-slate-900 tabular-nums">~{Math.round(ahead.at(-1)!.mm)} mm</strong>
+          </Key>
+        )}
         {cross && storm && (
           <li className="font-semibold text-red-700">
             Cruzó el umbral a las {recordHourLabel(stormHourTime(storm, cross.hour))}: {formatMm(cross.mm)} mm en {cross.duration} h
