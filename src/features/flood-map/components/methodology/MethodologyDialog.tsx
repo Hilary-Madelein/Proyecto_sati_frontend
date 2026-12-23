@@ -4,7 +4,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { IconTile } from "@/components/ui/IconTile";
 import { ChevronDownIcon, CloseIcon, CloudRainIcon, MaximizeIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
-import { CurveRaceVisual, DataFlowVisual, IslandVisual, LevelSimulator, ModelFlowVisual, NormalSoilVisual } from "./visuals";
+import { LiveAlertVisual } from "./LiveAlertVisual";
+import { MODEL_OVERFLOW } from "./methodology-data";
+import { AlertMethodVisual, CurveRaceVisual, IslandVisual, SimulationVisual } from "./visuals";
 
 interface MethodologyDialogProps {
   open: boolean;
@@ -12,12 +14,10 @@ interface MethodologyDialogProps {
 }
 
 /**
- * Ventana para el público: cómo funciona la alerta de lluvia de Galápagos, en diapositivas
- * cortas. Se lee hacia abajo o, con «Ver como presentación», una a una en pantalla completa
- * (flechas, espacio o los botones; Esc sale). Las cifras son las del backend
- * (`santa-cruz-alert.ts`, `galapagos-rain.ts`): si cambian allá, cambiarlas aquí. Las
- * curvas son `CASCADA_CURVES`, las mismas de los gráficos de las estaciones. Gráficos en visuals.tsx, datos en
- * methodology-data.ts y videos en public/videos/galapagos.
+ * Ventana para el público: la inundación de La Cascada, en diapositivas: qué ocurre, cómo se simula, cómo se
+ * obtiene la curva, las tormentas y la lluvia de ahora con su pronóstico. Se lee hacia abajo o, con «Ver como presentación», una a una en pantalla
+ * completa (flechas, espacio o los botones; Esc sale). Las curvas son `CASCADA_CURVES`, las mismas de los gráficos
+ * de las estaciones. Gráficos en visuals.tsx, datos en methodology-data.ts y videos en public/videos/galapagos.
  */
 export function MethodologyDialog({ open, onClose }: MethodologyDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -193,102 +193,42 @@ function SlideBody({ slide, index, big, active }: { slide: Slide; index: number;
   );
 }
 
-
-
-
 const SLIDES: Slide[] = [
   {
-    kicker: "La idea",
-    title: "La lluvia de arriba es la que inunda abajo",
+    kicker: "Qué ocurre",
+    title: "Inundación fluvial",
     body: () => (
       <>
-        <p className="mb-3 max-w-3xl leading-relaxed">
-          Es una <strong>inundación fluvial</strong>: el agua que baja de la parte alta desborda <strong>La Cascada</strong> y entra a Puerto Ayora.
-        </p>
+        <p className="mb-2 max-w-3xl leading-snug">El caudal generado aguas arriba desborda la quebrada.</p>
         <IslandVisual />
       </>
     ),
   },
   {
-    kicker: "Qué medimos",
-    title: "Del pluviómetro al mapa, en minutos",
-    body: () => <DataFlowVisual />,
+    kicker: "Cómo se simula",
+    title: "Metodología de simulación",
+    body: (_big, active) => <SimulationVisual active={active} />,
   },
   {
-    kicker: "Cuándo se activa",
-    title: "Mueve la lluvia y mira el nivel",
-    body: () => (
+    kicker: "Cuándo se desborda",
+    title: "Metodología de alerta",
+    body: (_big, active) => (
       <>
-        <LevelSimulator />
-        <p className="mt-3 text-[0.8em] text-slate-500">Mismas reglas que usa el sistema. Arriba pesa la lluvia fuerte en pocas horas; en Puerto Ayora, la tabla SAT del CGREC.</p>
+        <p className="mb-3 leading-snug">
+          Existe una tormenta con duración <strong>d</strong> y precipitación total <strong>P</strong> que genera el caudal de desborde <strong>Q</strong> (~{MODEL_OVERFLOW}&nbsp;m³/s).
+        </p>
+        <AlertMethodVisual active={active} />
       </>
     ),
   },
   {
-    kicker: "La curva de umbral",
+    kicker: "Las tormentas de 2026",
     title: "¿La tormenta cruza las curvas?",
     body: (_big, active) => <CurveRaceVisual active={active} />,
   },
   {
-    kicker: "El suelo antes de la tormenta",
-    title: "La lluvia de 5 días y las tres curvas",
-    body: (_big, active) => <NormalSoilVisual active={active} />,
-  },
-  {
-    kicker: "Cómo lo estamos comprobando",
-    title: "Un modelo de La Cascada y del barrio",
-    body: (_big, active) => <ModelFlowVisual active={active} />,
-  },
-  {
-    kicker: "Primeros resultados del modelo",
-    title: "30 y 31 de octubre de 2026",
-    body: (big, active) => <Video big={big} active={active} src="/videos/galapagos/la-cascada-30oct.mp4" poster="/videos/galapagos/la-cascada-30oct.jpg" />,
-  },
-  {
-    kicker: "Primeros resultados del modelo",
-    title: "21 de noviembre de 2026",
-    body: (big, active) => <Video big={big} active={active} src="/videos/galapagos/la-cascada-21nov.mp4" poster="/videos/galapagos/la-cascada-21nov.jpg" />,
-  },
-  {
-    kicker: "Para tener en cuenta",
-    title: "Un sistema que se sigue afinando",
-    body: () => (
-      <ul className="grid gap-3 sm:grid-cols-3">
-        {[
-          ["Pocos eventos", "Los umbrales y el modelo se revisan con cada tormenta nueva."],
-          ["Equipos que fallan", "Por eso cada zona tiene más de un pluviómetro."],
-          ["Un apoyo", "No reemplaza a la Secretaría de Gestión de Riesgos ni al ECU 911."],
-        ].map(([title, text]) => (
-          <li key={title} className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="font-semibold text-slate-900">{title}</p>
-            <p className="mt-1 text-[0.85em] text-slate-600">{text}</p>
-          </li>
-        ))}
-      </ul>
-    ),
+    kicker: "Ahora mismo",
+    title: "SATI en operación: Santa Cruz",
+    body: (_big, active) => <LiveAlertVisual active={active} />,
   },
 ];
-
-function Video({ src, poster, big, active }: { src: string; poster: string; big: boolean; active: boolean }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    if (big && active) ref.current?.play().catch(() => {});
-  }, [big, active]);
-  return (
-    <div className="flex flex-col items-center gap-2">
-      <video
-        ref={ref}
-        controls
-        playsInline
-        muted
-        preload={big ? "auto" : "none"}
-        poster={poster}
-        className={cn("aspect-[4/5] rounded-xl bg-slate-950 shadow-lg", big ? "h-[68dvh]" : "w-full max-w-sm")}
-      >
-        <source src={src} type="video/mp4" />
-      </video>
-      <p className="text-[0.75em] text-slate-500">Arriba, la profundidad del agua en el barrio. Abajo, la lluvia y el agua que baja por La Cascada: cuando pasa la línea roja, se desborda hacia las casas.</p>
-    </div>
-  );
-}
-

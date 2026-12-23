@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { CASCADA_CURVES, curveMm, type SoilState } from "../../galapagos-report";
-import { BEFORE_30OCT, MODEL_FLOW, MODEL_OVERFLOW, RAIN_EVENTS, VIDEO_HOURS_PER_SECOND, type EventId, type RainEvent } from "./methodology-data";
+import { DESIGN_STORMS, MODEL_CURVE, MODEL_FLOW, MODEL_OVERFLOW, RAIN_EVENTS, VIDEO_HOURS_PER_SECOND, type EventId, type RainEvent } from "./methodology-data";
 
 /* ---------- Utilidades de animación ---------- */
 
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Avance de 0 a 1 en `ms` milisegundos mientras `run` es verdadero (sin animación si el usuario la redujo). */
-function useProgress(run: boolean, ms: number) {
+export function useProgress(run: boolean, ms: number) {
   const [p, setP] = useState(() => (reducedMotion() ? 1 : 0));
   useEffect(() => {
     if (!run || reducedMotion()) return;
@@ -28,7 +28,7 @@ function useProgress(run: boolean, ms: number) {
 }
 
 /** Verdadero desde que el elemento se ve en pantalla (para que la animación arranque al llegar a él). */
-function useSeen<T extends Element>() {
+export function useSeen<T extends Element>() {
   const ref = useRef<T>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -44,7 +44,7 @@ function useSeen<T extends Element>() {
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 const two = (n: number) => String(n).padStart(2, "0");
 /** Hora de Galápagos `hours` después de `start` ([año, mes, día, hora]). */
-function clock(start: [number, number, number, number], hours: number) {
+export function clock(start: [number, number, number, number], hours: number) {
   const d = new Date(Date.UTC(start[0], start[1] - 1, start[2], start[3]) + Math.round(hours * 60) * 60_000);
   return { time: `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`, day: `${d.getUTCDate()} de ${MONTHS[d.getUTCMonth()]}` };
 }
@@ -70,9 +70,9 @@ function EventPicker({ value, onChange, options }: { value: EventId; onChange: (
   );
 }
 
-function Replay({ onClick }: { onClick: () => void }) {
+export function Replay({ onClick }: { onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="rounded-full bg-sky-700 px-3 py-1.5 text-[0.8em] font-semibold text-white shadow hover:bg-sky-800">
+    <button type="button" onClick={onClick} className="shrink-0 rounded-full bg-sky-700 px-3 py-1.5 text-[0.8em] whitespace-nowrap font-semibold text-white shadow hover:bg-sky-800">
       ↻ Repetir
     </button>
   );
@@ -188,194 +188,6 @@ export function IslandVisual() {
   );
 }
 
-/* ---------- 2. Del pluviómetro al mapa ---------- */
-
-const GAUGES = [
-  { id: "mic", name: "Miconia", where: "Bellavista, parte alta · 422 m", net: "Ambient Weather", every: "cada 5 minutos" },
-  { id: "man", name: "El Manzanillo", where: "Parte alta · 169 m", net: "Ambient Weather", every: "cada 5 minutos" },
-  { id: "epm", name: "EPMAPASC", where: "Puerto Ayora · 22 m", net: "Ambient Weather", every: "cada 5 minutos" },
-  { id: "m191", name: "M0191 Charles Darwin", where: "Puerto Ayora", net: "INAMHI", every: "cada 5 minutos y cada hora" },
-  { id: "m221", name: "M0221", where: "San Cristóbal", net: "INAMHI", every: "cada 5 minutos y cada hora" },
-];
-
-export function DataFlowVisual() {
-  const [sel, setSel] = useState("mic");
-  const g = GAUGES.find((s) => s.id === sel)!;
-  const W = 760, H = 300, sx = 200, cx = 460, ox = 670;
-  const gy = (i: number) => 40 + i * 55;
-  return (
-    <figure>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Los pluviómetros envían su dato al sistema, que calcula el nivel y lo muestra en el mapa">
-        {GAUGES.map((s, i) => {
-          const path = `M${sx + 20} ${gy(i)} C ${sx + 140} ${gy(i)}, ${cx - 140} ${H / 2}, ${cx - 52} ${H / 2}`;
-          return (
-            <g key={s.id} className="cursor-pointer" onClick={() => setSel(s.id)}>
-              <path d={path} fill="none" stroke={s.id === sel ? "#0284c7" : "#cbd5e1"} strokeWidth={s.id === sel ? 3 : 2} />
-              {[0, 1, 2].map((k) => (
-                <circle key={k} r="4.5" fill="#0ea5e9">
-                  <animateMotion dur="2.4s" begin={`-${k * 0.8 + i * 0.27}s`} repeatCount="indefinite" path={path} />
-                </circle>
-              ))}
-              {/* pluviómetro */}
-              <rect x={sx - 6} y={gy(i) - 18} width="26" height="36" rx="5" fill={s.id === sel ? "#0369a1" : "#334155"} />
-              <rect x={sx - 2} y={gy(i) - 14} width="18" height="28" rx="3" fill="#e0f2fe" />
-              <rect x={sx - 2} y={gy(i) + 2} width="18" height="12" rx="2" fill="#38bdf8">
-                <animate attributeName="height" values="2;12;2" dur="3s" begin={`${i * 0.5}s`} repeatCount="indefinite" />
-                <animate attributeName="y" values={`${gy(i) + 12};${gy(i) + 2};${gy(i) + 12}`} dur="3s" begin={`${i * 0.5}s`} repeatCount="indefinite" />
-              </rect>
-              <text x={sx - 16} y={gy(i) + 4} textAnchor="end" fontSize="13" fontWeight={s.id === sel ? 800 : 600} fill="#0f172a">{s.name}</text>
-            </g>
-          );
-        })}
-        <path d={`M${cx + 52} ${H / 2} L${ox - 56} ${H / 2}`} stroke="#0284c7" strokeWidth="3" strokeDasharray="8 6">
-          <animate attributeName="stroke-dashoffset" from="28" to="0" dur="1s" repeatCount="indefinite" />
-        </path>
-        <g>
-          <rect x={cx - 52} y={H / 2 - 42} width="104" height="84" rx="16" fill="#0f172a" />
-          <text x={cx} y={H / 2 - 8} textAnchor="middle" fontSize="16" fontWeight="800" fill="#fff">SATI</text>
-          <text x={cx} y={H / 2 + 12} textAnchor="middle" fontSize="11" fill="#cbd5e1">revisa el dato</text>
-          <text x={cx} y={H / 2 + 27} textAnchor="middle" fontSize="11" fill="#cbd5e1">y calcula el nivel</text>
-        </g>
-        <g>
-          <rect x={ox - 56} y={H / 2 - 50} width="120" height="100" rx="14" fill="#fff" stroke="#cbd5e1" />
-          {["#22c55e", "#facc15", "#f97316", "#dc2626"].map((c, i) => (
-            <circle key={c} cx={ox - 30 + i * 22} cy={H / 2 - 18} r="8" fill={c}>
-              <animate attributeName="opacity" values="1;.35;1" dur="4s" begin={`${i}s`} repeatCount="indefinite" />
-            </circle>
-          ))}
-          <text x={ox + 4} y={H / 2 + 12} textAnchor="middle" fontSize="12" fontWeight="700" fill="#0f172a">Mapa y nivel</text>
-          <text x={ox + 4} y={H / 2 + 28} textAnchor="middle" fontSize="11" fill="#475569">gráficos y reportes</text>
-        </g>
-      </svg>
-      <div className="mx-auto mt-1 max-w-xl rounded-xl bg-white p-3 text-center text-[0.85em] shadow-sm ring-1 ring-slate-200">
-        <p className="font-semibold text-slate-900">{g.name}</p>
-        <p className="text-slate-600">
-          {g.where} · {g.net} · envía su dato {g.every}
-        </p>
-        <p className="mt-1 text-[0.85em] text-slate-400">Toca un pluviómetro para ver sus datos</p>
-      </div>
-    </figure>
-  );
-}
-
-/* ---------- 3. Simulador de niveles ---------- */
-
-type Level = 0 | 1 | 2 | 3;
-const LEVELS = [
-  { name: "Verde", text: "Normal", color: "#16a34a" },
-  { name: "Amarilla", text: "Atentos", color: "#eab308" },
-  { name: "Naranja", text: "Prepararse", color: "#f97316" },
-  { name: "Roja", text: "Peligro de desborde", color: "#dc2626" },
-];
-const RATES = [
-  { id: "suave", label: "Suave (menos de 10 mm/h)" },
-  { id: "moderada", label: "Moderada (10 a 20 mm/h)" },
-  { id: "20x2", label: "20 mm/h o más durante 2 h" },
-  { id: "20x3", label: "20 mm/h o más durante 3 h" },
-  { id: "30x2", label: "30 mm/h o más durante 2 h" },
-] as const;
-
-/** Parte alta: como `highLevel` del backend. */
-function highLevel(mm3h: number, wet: boolean): Level {
-  if (mm3h >= 90 || (wet && mm3h >= 45)) return 3;
-  if (mm3h >= 45 || (wet && mm3h >= 15)) return 2;
-  if (mm3h >= 25) return 1;
-  return 0;
-}
-/** Puerto Ayora: como `satLevel` del backend (tabla SAT del CGREC). */
-function lowLevel(mm: number, rate: (typeof RATES)[number]["id"]): Level {
-  const s30x2 = rate === "30x2";
-  const s20x3 = rate === "20x3";
-  const s20x2 = s30x2 || s20x3 || rate === "20x2";
-  if (mm >= 90 && (s30x2 || s20x3)) return 3;
-  if (s30x2) return 2;
-  if (mm >= 90) return rate === "suave" ? 1 : 2;
-  if (mm >= 60) return 2;
-  if (s20x2 || mm >= 35) return 1;
-  return 0;
-}
-
-function Badge({ level, big }: { level: Level; big?: boolean }) {
-  const l = LEVELS[level];
-  return (
-    <span
-      className={cn("inline-flex items-center gap-2 rounded-full font-bold text-white shadow transition-colors duration-500", big ? "px-5 py-2.5 text-[1.05em]" : "px-3 py-1 text-[0.8em]")}
-      style={{ backgroundColor: l.color }}
-    >
-      <span className="size-2.5 animate-pulse rounded-full bg-white/90" />
-      {l.name} · {l.text}
-    </span>
-  );
-}
-
-function Slider({ label, value, onChange, max, unit, marks }: { label: string; value: number; onChange: (v: number) => void; max: number; unit: string; marks: { at: number; color: string }[] }) {
-  return (
-    <label className="block">
-      <span className="flex items-baseline justify-between text-[0.85em] text-slate-600">
-        {label}
-        <strong className="text-[1.3em] text-slate-900 tabular-nums">
-          {value} {unit}
-        </strong>
-      </span>
-      <span className="relative mt-2 block">
-        <span className="absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-full bg-slate-200" />
-        {marks.map((m) => (
-          <span key={m.at} className="absolute top-1/2 h-4 w-1 -translate-y-1/2 rounded" style={{ left: `${(m.at / max) * 100}%`, backgroundColor: m.color }} />
-        ))}
-        <input type="range" min={0} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className="relative w-full accent-sky-700" />
-      </span>
-    </label>
-  );
-}
-
-export function LevelSimulator() {
-  const [mm3h, setMm3h] = useState(50);
-  const [wet, setWet] = useState(false);
-  const [mm, setMm] = useState(40);
-  const [rate, setRate] = useState<(typeof RATES)[number]["id"]>("moderada");
-  const hi = highLevel(mm3h, wet);
-  const lo = lowLevel(mm, rate);
-  const island = Math.max(hi, lo) as Level;
-  const highMarks = wet ? [{ at: 15, color: "#f97316" }, { at: 45, color: "#dc2626" }] : [{ at: 25, color: "#eab308" }, { at: 45, color: "#f97316" }, { at: 90, color: "#dc2626" }];
-  return (
-    <div className="space-y-4">
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="font-semibold text-slate-900">Parte alta</p>
-            <Badge level={hi} />
-          </div>
-          <Slider label="Lluvia en las últimas 3 horas" value={mm3h} onChange={setMm3h} max={120} unit="mm" marks={highMarks} />
-          <label className="flex items-center gap-2 text-[0.85em] text-slate-700">
-            <input type="checkbox" checked={wet} onChange={(e) => setWet(e.target.checked)} className="size-4 accent-sky-700" />
-            Suelo empapado (más de 80 mm en las 24 h anteriores)
-          </label>
-        </div>
-        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="font-semibold text-slate-900">Puerto Ayora</p>
-            <Badge level={lo} />
-          </div>
-          <Slider label="Lluvia en lo que va de la tormenta" value={mm} onChange={setMm} max={150} unit="mm" marks={[{ at: 35, color: "#eab308" }, { at: 60, color: "#f97316" }, { at: 90, color: "#dc2626" }]} />
-          <label className="block text-[0.85em] text-slate-600">
-            Cómo está lloviendo
-            <select value={rate} onChange={(e) => setRate(e.target.value as typeof rate)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-slate-900">
-              {RATES.map((r) => (
-                <option key={r.id} value={r.id}>{r.label}</option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center justify-center gap-3 rounded-xl p-3 transition-colors duration-500" style={{ backgroundColor: `${LEVELS[island].color}1f` }}>
-        <span className="font-semibold text-slate-800">Santa Cruz queda en</span>
-        <Badge level={island} big />
-        <span className="text-[0.8em] text-slate-500">(manda la zona más alta)</span>
-      </div>
-    </div>
-  );
-}
-
 /* ---------- 4. La tormenta frente a la curva ---------- */
 
 export function CurveRaceVisual({ active }: { active: boolean }) {
@@ -394,7 +206,7 @@ export function CurveRaceVisual({ active }: { active: boolean }) {
 
 const running = (mm: number[]) => mm.reduce<number[]>((a, v) => [...a, a[a.length - 1] + v], [0]);
 /** Lo acumulado a las `t` horas, interpolado dentro de cada hora. */
-const at = (acc: number[], t: number) => {
+export const at = (acc: number[], t: number) => {
   const i = Math.min(acc.length - 2, Math.floor(t));
   return acc[i] + (acc[i + 1] - acc[i]) * (Math.min(t, acc.length - 1) - i);
 };
@@ -405,15 +217,10 @@ const crossings = (acc: number[], soil: SoilState, start: RainEvent["start"]) =>
     return hour === -1 ? [] : [{ curve, hour, time: clock(start, hour).time }];
   });
 
-/** Las tres curvas a la izquierda y la animación de HEC-RAS a la derecha: el video marca la hora de las dos. */
-function CurveRace({ id, active }: { id: EventId; active: boolean }) {
-  const ev = RAIN_EVENTS.find((e) => e.id === id)!;
-  const [ref, seen] = useSeen<HTMLDivElement>();
+/** El mapa de la animación de HEC-RAS (sin los gráficos que trae debajo); avisa en qué hora de la tormenta va. */
+function StormMap({ ev, run, onHour }: { ev: RainEvent; run: boolean; onHour: (hour: number) => void }) {
   const video = useRef<HTMLVideoElement>(null);
-  const n = ev.mm.length;
-  const [t, setT] = useState(() => (reducedMotion() ? n : ev.video.from));
   const [paused, setPaused] = useState(true);
-  const run = active && seen;
   useEffect(() => {
     const node = video.current;
     if (!run || !node || reducedMotion()) return;
@@ -425,12 +232,43 @@ function CurveRace({ id, active }: { id: EventId; active: boolean }) {
     if (paused || !node) return;
     let frame = 0;
     const tick = () => {
-      setT(Math.min(ev.video.to, n, ev.video.from + node.currentTime * VIDEO_HOURS_PER_SECOND));
+      onHour(Math.min(ev.video.to, ev.video.from + node.currentTime * VIDEO_HOURS_PER_SECOND));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [paused, ev, n]);
+  }, [paused, ev, onHour]);
+  return (
+    <button
+      type="button"
+      onClick={() => (video.current?.paused ? video.current.play().catch(() => {}) : video.current?.pause())}
+      aria-label={paused ? "Reproducir la animación" : "Pausar la animación"}
+      className="relative block aspect-[720/478] w-full overflow-hidden"
+    >
+      <video
+        ref={video}
+        muted
+        playsInline
+        preload={run ? "auto" : "none"}
+        poster={`${ev.video.src}.jpg`}
+        onPlay={() => setPaused(false)}
+        onPause={() => setPaused(true)}
+        className="absolute inset-x-0 top-0 aspect-[4/5] w-full max-w-none -translate-y-[2.6%]"
+      >
+        <source src={`${ev.video.src}.mp4`} type="video/mp4" />
+      </video>
+    </button>
+  );
+}
+
+/** Las tres curvas a la izquierda y la animación de HEC-RAS a la derecha: el video marca la hora de las dos. */
+function CurveRace({ id, active }: { id: EventId; active: boolean }) {
+  const ev = RAIN_EVENTS.find((e) => e.id === id)!;
+  const [ref, seen] = useSeen<HTMLDivElement>();
+  const n = ev.mm.length;
+  const [hour, setHour] = useState(() => (reducedMotion() ? ev.video.to : ev.video.from));
+  const t = Math.min(n, hour);
+  const run = active && seen;
   const acc = running(ev.mm);
   const crossed = crossings(acc, ev.soil, ev.start).filter((c) => t >= c.hour);
   const W = 760, H = 440, L = 58, R = 146, T = 14, B = 52, SPAN = 20, ymax = 320;
@@ -473,25 +311,7 @@ function CurveRace({ id, active }: { id: EventId; active: boolean }) {
       </svg>
       {/* Del video solo se ve el mapa; debajo, las barras con la misma lluvia de la curva. */}
       <div className="overflow-hidden rounded-xl bg-[#0e1116] shadow-lg">
-      <button
-        type="button"
-        onClick={() => (video.current?.paused ? video.current.play().catch(() => {}) : video.current?.pause())}
-        aria-label={paused ? "Reproducir la animación" : "Pausar la animación"}
-        className="relative block aspect-[720/478] w-full overflow-hidden"
-      >
-        <video
-          ref={video}
-          muted
-          playsInline
-          preload={run ? "auto" : "none"}
-          poster={`${ev.video.src}.jpg`}
-          onPlay={() => setPaused(false)}
-          onPause={() => setPaused(true)}
-          className="absolute inset-x-0 top-0 aspect-[4/5] w-full max-w-none -translate-y-[2.6%]"
-        >
-          <source src={`${ev.video.src}.mp4`} type="video/mp4" />
-        </video>
-      </button>
+      <StormMap ev={ev} run={run} onHour={setHour} />
       <svg viewBox="0 0 720 190" className="block w-full" role="img" aria-label="Lluvia de cada hora en la cuenca">
         <text x="14" y="20" fontSize="17" fontWeight="700" fill="#e2e8f0">Lluvia de cada hora (mm)</text>
         {[20, 40, 60].map((mm) => (
@@ -517,221 +337,198 @@ function CurveRace({ id, active }: { id: EventId; active: boolean }) {
   );
 }
 
-/* ---------- 5. Suelo normal: los 5 días previos y la tormenta ---------- */
+/* ---------- 2. Metodología de simulación ---------- */
 
-export function NormalSoilVisual({ active }: { active: boolean }) {
-  const [round, setRound] = useState(0);
-  return (
-    <div className="space-y-3">
-      <Replay onClick={() => setRound((r) => r + 1)} />
-      <NormalSoil key={round} active={active} />
-    </div>
-  );
-}
-
-const OCT30 = RAIN_EVENTS[0];
-const BEFORE = running(BEFORE_30OCT);
-const STORM = running(OCT30.mm);
-const STORM_CROSSES = crossings(STORM, OCT30.soil, OCT30.start);
-/** Parte de la animación que ocupan los días previos. */
-const BEFORE_SHARE = 0.35;
-
-function NormalSoil({ active }: { active: boolean }) {
-  const [ref, seen] = useSeen<HTMLDivElement>();
-  const p = useProgress(active && seen, 15_000);
-  const days = BEFORE_30OCT.length, hours = OCT30.mm.length;
-  const b = Math.min(1, p / BEFORE_SHARE) * days;
-  const h = Math.max(0, (p - BEFORE_SHARE) / (1 - BEFORE_SHARE)) * hours;
-  const storming = p >= BEFORE_SHARE;
-  const now = clock(OCT30.start, storming ? h : b - days);
-  const crossed = STORM_CROSSES.filter((c) => h >= c.hour);
-  const W = 760, H = 440, L = 58, R = 146, T = 14, base = 310, bars = 400, SPAN = 24, ymax = 320, bmax = 60;
-  // Los días previos van más apretados que la tormenta: 5 días a la izquierda y 24 horas a la derecha.
-  const M = L + (W - L - R) * 0.4;
-  const xb = (t: number) => L + (t / days) * (M - L);
-  const xs = (t: number) => M + (t / SPAN) * (W - R - M);
-  const y = (mm: number) => base - (mm / ymax) * (base - T);
-  const bar = (mm: number) => (mm / bmax) * (bars - base - 22);
-  const path = (acc: number[], x: (t: number) => number, t: number) =>
-    [...acc.slice(0, Math.floor(t) + 1).map((mm, i) => `${x(i)},${y(mm)}`), `${x(t)},${y(at(acc, t))}`].join(" ");
-  return (
-    <div ref={ref} className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="30 de octubre: lluvia de los 5 días previos y tormenta frente a las tres curvas de suelo normal">
-        <rect x={L} y={T} width={M - L} height={bars - T} fill="#e0f2fe" opacity=".6" />
-        {[0, 50, 100, 150, 200, 250, 300].map((mm) => (
-          <g key={mm}>
-            <line x1={L} x2={W - R} y1={y(mm)} y2={y(mm)} stroke="#e2e8f0" />
-            <text x={L - 8} y={y(mm) + 4} textAnchor="end" fontSize="12" fill="#64748b">{mm}</text>
-          </g>
-        ))}
-        <line x1={L} x2={W - R} y1={bars} y2={bars} stroke="#94a3b8" />
-        <line x1={M} x2={M} y1={T} y2={bars} stroke="#475569" strokeWidth="1.5" />
-        {[1, 2, 3, 4].map((d) => (
-          <text key={d} x={xb(d * 24)} y={bars + 17} textAnchor="middle" fontSize="12" fill="#64748b">{25 + d} oct</text>
-        ))}
-        {[0, 6, 12, 18, 24].map((t) => (
-          <text key={t} x={xs(t)} y={bars + 17} textAnchor="middle" fontSize="12" fill="#64748b">{clock(OCT30.start, t).time}</text>
-        ))}
-        <text x={(L + M) / 2} y={bars + 35} textAnchor="middle" fontSize="13" fontWeight="700" fill="#0369a1">5 días previos</text>
-        <text x={(M + W - R) / 2} y={bars + 35} textAnchor="middle" fontSize="13" fontWeight="700" fill="#334155">Tormenta del 30 de octubre</text>
-        <text x={16} y={(T + base) / 2} textAnchor="middle" fontSize="12" fill="#475569" transform={`rotate(-90 16 ${(T + base) / 2})`}>Lluvia acumulada (mm)</text>
-        <text x={L - 8} y={bars - 32} textAnchor="end" fontSize="11" fill="#64748b">Cada</text>
-        <text x={L - 8} y={bars - 19} textAnchor="end" fontSize="11" fill="#64748b">hora</text>
-        {BEFORE_30OCT.map((mm, i) => mm > 0 && b >= i + 1 && <rect key={i} x={xb(i)} y={bars - bar(mm)} width={(M - L) / days} height={bar(mm)} fill="#0284c7" />)}
-        {OCT30.mm.map((mm, i) => {
-          const part = Math.max(0, Math.min(1, h - i));
-          return part > 0 && <rect key={i} x={xs(i) + 1} y={bars - bar(mm * part)} width={xs(1) - xs(0) - 2} height={bar(mm * part)} fill="#334155" />;
-        })}
-        {CASCADA_CURVES.map((curve) => (
-          <g key={curve.key} opacity={storming ? 1 : 0.35} style={{ transition: "opacity .6s" }}>
-            <polyline points={Array.from({ length: 121 }, (_, i) => Math.max(0.05, i / 5)).map((t) => `${xs(t)},${y(curveMm(curve, t))}`).join(" ")} fill="none" stroke={curve.color} strokeWidth="3" />
-            <text x={W - R + 6} y={y(curveMm(curve, SPAN)) + 4} fontSize="12" fontWeight="700" fill={curve.color}>{curve.label}</text>
-          </g>
-        ))}
-        <polyline points={path(BEFORE, xb, b)} fill="none" stroke="#0284c7" strokeWidth="3.5" strokeLinejoin="round" />
-        {storming ? (
-          <text x={M - 8} y={y(BEFORE[days]) - 10} textAnchor="end" fontSize="15" fontWeight="700" fill="#0369a1">{Math.round(BEFORE[days])} mm</text>
-        ) : (
-          <circle cx={xb(b)} cy={y(at(BEFORE, b))} r="6" fill="#0284c7" />
-        )}
-        {storming && (
-          <>
-            <polyline points={path(STORM, xs, h)} fill="none" stroke="#0f172a" strokeWidth="4" strokeLinejoin="round" />
-            <circle cx={xs(h)} cy={y(at(STORM, h))} r="6" fill="#0f172a" />
-          </>
-        )}
-        {crossed.map(({ curve, hour, time }) => (
-          <g key={curve.key}>
-            <circle cx={xs(hour)} cy={y(STORM[hour])} r="8" fill="#fff" stroke={curve.color} strokeWidth="3.5" />
-            <text x={xs(hour) - 13} y={y(STORM[hour]) - 3} textAnchor="end" fontSize="14" fontWeight="700" fill="#0f172a" stroke="#fff" strokeWidth="4" paintOrder="stroke">{time}</text>
-          </g>
-        ))}
-      </svg>
-      <div className="space-y-3 text-[0.85em]">
-        <div className="rounded-xl bg-slate-900 p-4 text-white">
-          <p className="text-slate-300">{now.day}</p>
-          <p className="text-[2.2em] leading-none font-bold tabular-nums">{now.time}</p>
-          <p className="mt-3 flex justify-between gap-2"><span className="text-slate-300">5 días previos</span><strong className="tabular-nums">{Math.round(at(BEFORE, b))} mm</strong></p>
-          <p className="mt-1 flex justify-between gap-2"><span className="text-slate-300">Tormenta</span><strong className="tabular-nums">{Math.round(at(STORM, h))} mm</strong></p>
-        </div>
-        <p className="rounded-xl bg-white p-4 text-slate-700 ring-1 ring-slate-200">
-          {storming ? <><strong>Suelo normal:</strong> cayeron entre 36 y 53 mm en los 5 días previos.</> : "Primero se suma la lluvia de los 5 días previos: dice cuán mojado está el suelo."}
-        </p>
-        {crossed.length > 0 && (
-          <ul className="animate-[fadein_.4s_ease-out] space-y-1 rounded-xl border-2 border-red-500 bg-red-50 p-4 text-red-900">
-            {crossed.map(({ curve, time }) => (
-              <li key={curve.key} className="flex items-center gap-2">
-                <span className="size-3 shrink-0 rounded-full" style={{ backgroundColor: curve.color }} />
-                {curve.label}
-                <strong className="ml-auto tabular-nums">{time}</strong>
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="text-[0.85em] text-slate-500">Lluvia promedio de la cuenca, hora de Galápagos. Las curvas se ajustaron con esta tormenta.</p>
-      </div>
-    </div>
-  );
-}
-
-/* ---------- 6. El modelo: caudal en La Cascada ---------- */
-
-export function ModelFlowVisual({ active }: { active: boolean }) {
+export function SimulationVisual({ active }: { active: boolean }) {
   const [id, setId] = useState<EventId>("30oct");
   const [round, setRound] = useState(0);
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <EventPicker value={id} onChange={(v) => { setId(v); setRound((r) => r + 1); }} options={RAIN_EVENTS} />
+        <EventPicker value={id} onChange={setId} options={RAIN_EVENTS} />
         <Replay onClick={() => setRound((r) => r + 1)} />
       </div>
-      <ModelFlow key={`${id}-${round}`} id={id} active={active} />
+      <Simulation key={`${id}-${round}`} id={id} active={active} />
     </div>
   );
 }
 
-function Stage({ on, children }: { on: boolean; children: ReactNode }) {
-  return <span className={cn("rounded-full px-3 py-1.5 font-semibold transition-all duration-500", on ? "bg-sky-700 text-white shadow" : "bg-slate-100 text-slate-400")}>{children}</span>;
+function ModelCard({ step, name, tool, children }: { step: number; name: string; tool: string; children: ReactNode }) {
+  return (
+    <div className="rounded-xl border-2 border-sky-700 bg-white p-4 shadow-sm">
+      <p className="text-[0.75em] font-semibold text-sky-700">{step} · {tool}</p>
+      <p className="text-[1.1em] leading-tight font-bold text-slate-900">{name}</p>
+      <p className="mt-1 text-[0.85em] text-slate-600">{children}</p>
+    </div>
+  );
 }
 
-function ModelFlow({ id, active }: { id: EventId; active: boolean }) {
-  const q = MODEL_FLOW[id];
-  const n = q.length - 1;
+/** Del modelo hidrológico sale el caudal; con él, el modelo hidráulico inunda el barrio. Las dos salidas van a la misma hora. */
+function Simulation({ id, active }: { id: EventId; active: boolean }) {
+  const ev = RAIN_EVENTS.find((e) => e.id === id)!;
+  const flows = MODEL_FLOW[id];
   const [ref, seen] = useSeen<HTMLDivElement>();
-  const p = useProgress(active && seen, Math.max(5000, n * 110));
-  const t = p * n;
-  const qAt = (s: number) => {
-    const i = Math.min(n - 1, Math.floor(s));
-    return q[i] + (q[i + 1] - q[i]) * (s - i);
-  };
-  const crossIdx = q.findIndex((v) => v >= MODEL_OVERFLOW);
-  const cross = crossIdx > 0 ? crossIdx - 1 + (MODEL_OVERFLOW - q[crossIdx - 1]) / (q[crossIdx] - q[crossIdx - 1]) : null;
-  const crossed = cross !== null && t >= cross;
-  const peak = Math.max(...q);
-  const W = 760, H = 340, L = 58, R = 20, T = 20, B = 48;
-  const ymax = 320;
-  const x = (i: number) => L + (i / n) * (W - L - R);
-  const y = (v: number) => H - B - (v / ymax) * (H - T - B);
-  const pts = q.map((v, i) => [i, v] as const).filter(([i]) => i <= t).map(([i, v]) => `${x(i)},${y(v)}`);
-  pts.push(`${x(t)},${y(qAt(t))}`);
-  const hours = Array.from({ length: Math.floor(n / 8) + 1 }, (_, i) => i * 8);
+  const [t, setT] = useState(() => (reducedMotion() ? ev.video.to : ev.video.from));
+  const last = (flows.length - 1) / 4;
+  const h = Math.min(last, t);
+  const W = 560, H = 236, L = 50, R = 12, T = 12, B = 30, ymax = 320;
+  const x = (hour: number) => L + (hour / last) * (W - L - R);
+  const y = (flow: number) => H - B - (flow / ymax) * (H - T - B);
+  const line = (upTo: number) => [...flows.slice(0, Math.floor(upTo * 4) + 1).map((flow, i) => `${x(i / 4)},${y(flow)}`), `${x(upTo)},${y(at(flows, upTo * 4))}`].join(" ");
+  const arrow = <span aria-hidden className="hidden text-[2em] leading-none text-sky-700 lg:block">→</span>;
   return (
-    <div ref={ref} className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2 text-[0.8em]">
-        <Stage on={p > 0}>Lluvia de las estaciones</Stage>
-        <span className="text-slate-400">→</span>
-        <Stage on={p > 0.15}>Agua en La Cascada · HEC-HMS</Stage>
-        <span className="text-slate-400">→</span>
-        <Stage on={crossed}>Agua en las calles · HEC-RAS</Stage>
+    <div ref={ref} className="grid items-center gap-x-4 gap-y-2 lg:grid-cols-[1fr_auto_1.15fr]">
+      <ModelCard step={1} tool="HEC-HMS" name="Modelo hidrológico">Convierte la lluvia en el caudal que se genera aguas arriba.</ModelCard>
+      {arrow}
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Caudal del ${ev.label} según el modelo hidrológico`}>
+        {[0, 100, 200, 300].map((flow) => (
+          <g key={flow}>
+            <line x1={L} x2={W - R} y1={y(flow)} y2={y(flow)} stroke="#e2e8f0" />
+            <text x={L - 6} y={y(flow) + 4} textAnchor="end" fontSize="13" fill="#64748b">{flow}</text>
+          </g>
+        ))}
+        {[0, 4, 8, 12, 16].filter((hour) => hour < last).map((hour) => (
+          <text key={hour} x={x(hour)} y={H - 10} textAnchor="middle" fontSize="13" fill="#64748b">{clock(ev.start, hour).time}</text>
+        ))}
+        <text x={13} y={(T + H - B) / 2} textAnchor="middle" fontSize="13" fill="#475569" transform={`rotate(-90 13 ${(T + H - B) / 2})`}>Caudal (m³/s)</text>
+        <line x1={L} x2={W - R} y1={y(MODEL_OVERFLOW)} y2={y(MODEL_OVERFLOW)} stroke="#dc2626" strokeWidth="2" strokeDasharray="7 5" />
+        <text x={L + 6} y={y(MODEL_OVERFLOW) - 6} fontSize="13" fontWeight="700" fill="#dc2626">Desborde: ~{MODEL_OVERFLOW} m³/s</text>
+        <polyline points={line(last)} fill="none" stroke="#bae6fd" strokeWidth="3" />
+        <polygon points={`${x(0)},${y(0)} ${line(h)} ${x(h)},${y(0)}`} fill="#0ea5e9" opacity=".18" />
+        <polyline points={line(h)} fill="none" stroke="#0284c7" strokeWidth="4" strokeLinejoin="round" />
+        <circle cx={x(h)} cy={y(at(flows, h * 4))} r="6" fill={at(flows, h * 4) >= MODEL_OVERFLOW ? "#dc2626" : "#0284c7"} />
+        <text x={W - R} y={T + 12} textAnchor="end" fontSize="20" fontWeight="700" fill={at(flows, h * 4) >= MODEL_OVERFLOW ? "#dc2626" : "#0284c7"}>{Math.round(at(flows, h * 4))} m³/s</text>
+      </svg>
+      <p className="text-center text-[0.9em] font-semibold text-sky-700 lg:col-start-1"><span aria-hidden>↓</span> Caudal</p>
+      <div className="lg:col-start-1">
+        <ModelCard step={2} tool="HEC-RAS" name="Modelo hidráulico">Con ese caudal simula la inundación en el barrio La Cascada.</ModelCard>
       </div>
-      <div className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Agua que baja por La Cascada según el modelo">
-          {[0, 50, 100, 150, 200, 250, 300].map((v) => (
-            <g key={v}>
-              <line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke="#e2e8f0" />
-              <text x={L - 8} y={y(v) + 4} textAnchor="end" fontSize="12" fill="#64748b">{v}</text>
+      {arrow}
+      <div className="w-full overflow-hidden rounded-xl bg-slate-950 shadow-lg lg:max-w-[24rem] lg:justify-self-center">
+        <StormMap ev={ev} run={active && seen} onHour={setT} />
+      </div>
+    </div>
+  );
+}
+
+/* ---------- 3. Metodología de alerta ---------- */
+
+export function AlertMethodVisual({ active }: { active: boolean }) {
+  const [round, setRound] = useState(0);
+  return <AlertMethod key={round} active={active} onReplay={() => setRound((r) => r + 1)} />;
+}
+
+/** Interpola en pares ordenados [x, y] que parten de [0, 0]. */
+function lookup(pairs: [number, number][], value: number) {
+  let [x0, y0] = [0, 0];
+  for (const [x1, y1] of pairs) {
+    if (value <= x1) return y0 + ((y1 - y0) * (value - x0)) / (x1 - x0);
+    [x0, y0] = [x1, y1];
+  }
+  return y0;
+}
+/** De cada duración, la precipitación con que el modelo llega al caudal de desborde. */
+const OVERFLOW_STORMS = DESIGN_STORMS.map(({ d, runs }) => ({ d, runs, p: lookup(runs.map(([p, q]) => [q, p]), MODEL_OVERFLOW) }));
+
+/**
+ * Tormenta por tormenta, la lluvia sube hasta que el caudal llega al de desborde; los puntos forman la curva.
+ * Al elegir una duración o mover la lluvia, se prueba esa tormenta contra la curva ya trazada.
+ */
+function AlertMethod({ active, onReplay }: { active: boolean; onReplay: () => void }) {
+  const [trial, setTrial] = useState<{ index: number; p: number } | null>(null);
+  const [ref, seen] = useSeen<HTMLDivElement>();
+  const count = OVERFLOW_STORMS.length;
+  // Un turno por tormenta y uno más para trazar la curva.
+  const demo = useProgress(active && seen, (count + 1) * 2300) * (count + 1);
+  const turn = trial ? count + 1 : demo;
+  const index = trial?.index ?? Math.min(count - 1, Math.floor(turn));
+  const storm = OVERFLOW_STORMS[index];
+  // Cada lluvia sube en el 70 % de su turno y se queda quieta el resto.
+  const p = trial?.p ?? storm.p * Math.min(1, (turn - index) / 0.7);
+  const q = lookup(storm.runs, p);
+  const done = trial ? q >= MODEL_OVERFLOW : p >= storm.p;
+  const drawn = Math.max(0, turn - count);
+  const W = 760, H = 400, L = 62, R = 24, T = 16, B = 50, pmax = 200, dmax = 25;
+  const x = (d: number) => L + (d / dmax) * (W - L - R);
+  const y = (mm: number) => H - B - (mm / pmax) * (H - T - B);
+  const curve = Array.from({ length: 121 }, (_, i) => 0.25 + (i / 120) * 24.5).filter((d) => d <= 0.25 + drawn * 24.5);
+  const values = [
+    { symbol: "d", name: "Duración", value: `${storm.d} h` },
+    { symbol: "P", name: "Precipitación total", value: `${Math.round(p)} mm` },
+    { symbol: "Q", name: "Caudal", value: `${Math.round(q)} m³/s` },
+  ];
+  return (
+    <div ref={ref} className="grid items-center gap-4 lg:grid-cols-[1.45fr_1fr]">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Precipitación total con que cada duración llega al caudal de desborde: ${OVERFLOW_STORMS.map((s) => `${s.d} h, ${Math.round(s.p)} mm`).join("; ")}`}>
+        {[0, 50, 100, 150, 200].map((mm) => (
+          <g key={mm}>
+            <line x1={L} x2={W - R} y1={y(mm)} y2={y(mm)} stroke="#e2e8f0" />
+            <text x={L - 8} y={y(mm) + 4} textAnchor="end" fontSize="13" fill="#64748b">{mm}</text>
+          </g>
+        ))}
+        {OVERFLOW_STORMS.map(({ d }) => (
+          <text key={d} x={x(d)} y={H - B + 19} textAnchor="middle" fontSize="13" fill="#64748b">{d} h</text>
+        ))}
+        <text x={(L + W - R) / 2} y={H - 8} textAnchor="middle" fontSize="14" fill="#475569">Duración, d</text>
+        <text x={17} y={(T + H - B) / 2} textAnchor="middle" fontSize="14" fill="#475569" transform={`rotate(-90 17 ${(T + H - B) / 2})`}>Precipitación total, P (mm)</text>
+        {curve.length > 1 && <polyline points={curve.map((d) => `${x(d)},${y(MODEL_CURVE.a * d ** MODEL_CURVE.b)}`).join(" ")} fill="none" stroke="#dc2626" strokeWidth="4" strokeLinejoin="round" />}
+        {drawn >= 1 && <text x={x(15.5)} y={y(MODEL_CURVE.a * 15.5 ** MODEL_CURVE.b) - 16} textAnchor="middle" fontSize="15" fontWeight="700" fill="#dc2626">Q = ~{MODEL_OVERFLOW} m³/s</text>}
+        {OVERFLOW_STORMS.slice(0, trial ? count : index + 1).map((s, i) => {
+          const full = Boolean(trial) || i < index || done;
+          const mm = full ? s.p : p;
+          return (
+            <g key={s.d}>
+              <line x1={x(s.d)} x2={x(s.d)} y1={y(0)} y2={y(mm)} stroke={full ? "#93c5fd" : "#0284c7"} strokeWidth="5" />
+              <circle cx={x(s.d)} cy={y(mm)} r="7" fill={full ? "#dc2626" : "#0284c7"} stroke="#fff" strokeWidth="2" />
+              {full && <text x={x(s.d) + 9} y={y(mm) + 20} fontSize={s.d === 1 ? 12 : 14} fontWeight="700" fill="#0f172a" stroke="#fff" strokeWidth="4" paintOrder="stroke" textAnchor={s.d > 20 ? "end" : "start"} dx={s.d > 20 ? -20 : s.d === 1 ? -5 : 0}>{Math.round(s.p)} mm</text>}
             </g>
+          );
+        })}
+        {trial && (
+          <g>
+            <line x1={x(storm.d)} x2={x(storm.d)} y1={y(0)} y2={y(p)} stroke={done ? "#dc2626" : "#0284c7"} strokeWidth="8" />
+            <circle cx={x(storm.d)} cy={y(p)} r="12" fill={done ? "#dc2626" : "#0284c7"} stroke="#fff" strokeWidth="3" />
+          </g>
+        )}
+      </svg>
+      <div className="space-y-3 text-[0.85em]">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Duración de la tormenta">
+          <span className="text-slate-600">Prueba d:</span>
+          {OVERFLOW_STORMS.map(({ d }, i) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setTrial({ index: i, p: Math.round(p) })}
+              aria-pressed={trial?.index === i}
+              className={cn("rounded-full px-3 py-1 text-[0.9em] font-semibold transition", trial?.index === i ? "bg-slate-900 text-white shadow" : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100")}
+            >
+              {d} h
+            </button>
           ))}
-          {hours.map((i) => (
-            <text key={i} x={x(i)} y={H - B + 18} textAnchor="middle" fontSize="12" fill="#64748b">{i / 4} h</text>
+        </div>
+        <label className="block text-slate-600">
+          Mueve P
+          <input type="range" min={0} max={200} value={Math.round(p)} onChange={(e) => setTrial({ index, p: Number(e.target.value) })} onKeyDown={(e) => e.stopPropagation()} className="mt-1 w-full accent-sky-700" />
+        </label>
+        <div className="rounded-xl bg-slate-900 p-4 text-white">
+          {values.map(({ symbol, name, value }) => (
+            <p key={symbol} className="flex items-baseline gap-2 py-1">
+              <strong className="w-6 text-sky-300">{symbol}</strong>
+              <span className="text-slate-300">{name}</span>
+              <strong className="ml-auto text-[1.4em] leading-none tabular-nums">{value}</strong>
+            </p>
           ))}
-          <text x={(L + W - R) / 2} y={H - 8} textAnchor="middle" fontSize="12" fill="#475569">Horas desde que La Cascada empieza a crecer</text>
-          <text x={16} y={(T + H - B) / 2} textAnchor="middle" fontSize="12" fill="#475569" transform={`rotate(-90 16 ${(T + H - B) / 2})`}>Agua en La Cascada (m³/s)</text>
-          <rect x={L} y={y(ymax)} width={W - L - R} height={y(MODEL_OVERFLOW) - y(ymax)} fill="#fee2e2" opacity=".55" />
-          <line x1={L} x2={W - R} y1={y(MODEL_OVERFLOW)} y2={y(MODEL_OVERFLOW)} stroke="#dc2626" strokeWidth="2.5" strokeDasharray="8 6" />
-          <text x={L + 8} y={y(MODEL_OVERFLOW) - 8} fontSize="12" fontWeight="700" fill="#dc2626">Desde aquí se desborda (~{MODEL_OVERFLOW} m³/s)</text>
-          <polygon points={`${x(0)},${y(0)} ${pts.join(" ")} ${x(t)},${y(0)}`} fill="#0ea5e9" opacity=".18" />
-          <polyline points={pts.join(" ")} fill="none" stroke="#0284c7" strokeWidth="4" strokeLinejoin="round" />
-          <circle cx={x(t)} cy={y(qAt(t))} r="6" fill="#0284c7" />
-          {crossed && cross !== null && (
-            <g>
-              <circle cx={x(cross)} cy={y(MODEL_OVERFLOW)} r="10" fill="none" stroke="#dc2626" strokeWidth="3">
-                <animate attributeName="r" values="10;22;10" dur="1.4s" repeatCount="indefinite" />
-                <animate attributeName="opacity" values="1;.3;1" dur="1.4s" repeatCount="indefinite" />
-              </circle>
-              <circle cx={x(cross)} cy={y(MODEL_OVERFLOW)} r="6" fill="#dc2626" />
-            </g>
-          )}
-        </svg>
-        <div className="space-y-3 text-[0.85em]">
-          <div className="rounded-xl bg-slate-900 p-4 text-white">
-            <p className="text-slate-300">Agua que baja por La Cascada</p>
-            <p className="text-[2.2em] leading-none font-bold tabular-nums">{Math.round(qAt(t))} m³/s</p>
+          <div className="mt-2 h-3 overflow-hidden rounded-full bg-slate-700">
+            <div className="h-full rounded-full" style={{ width: `${Math.min(100, (q / MODEL_OVERFLOW) * 100)}%`, backgroundColor: done ? "#ef4444" : "#38bdf8" }} />
           </div>
-          {crossed ? (
-            <div className="animate-[fadein_.4s_ease-out] rounded-xl border-2 border-red-500 bg-red-50 p-4 text-red-900">
-              <p className="text-[1.15em] font-bold">¡Pasó la línea roja!</p>
-              <p className="mt-1">Con este modelo, aquí La Cascada se desborda hacia el barrio.</p>
-            </div>
-          ) : p >= 1 ? (
-            <div className="animate-[fadein_.4s_ease-out] rounded-xl border-2 border-emerald-500 bg-emerald-50 p-4 text-emerald-900">
-              <p className="text-[1.15em] font-bold">Llegó a {peak} m³/s</p>
-              <p className="mt-1">No alcanza la línea roja: con este modelo, no se desborda. Ese día, de verdad, no se inundó.</p>
-            </div>
-          ) : (
-            <p className="rounded-xl bg-white p-4 text-slate-600 ring-1 ring-slate-200">El modelo convierte la lluvia en el agua que llega a La Cascada.</p>
-          )}
-          {p >= 1 && <p className="text-[0.9em] text-slate-500">Primeros resultados: el modelo todavía adelanta la hora del desborde; lo seguimos ajustando.</p>}
+          <p className="mt-1 flex justify-between text-[0.8em] text-slate-300">
+            <strong className={done ? "text-red-400" : "text-sky-300"}>{done ? "Se desborda" : "No se desborda"}</strong>
+            Desborde: ~{MODEL_OVERFLOW} m³/s
+          </p>
+        </div>
+        <div className="flex items-start gap-3">
+          <Replay onClick={onReplay} />
+          <p className="text-[0.75em] text-slate-500">Modelo hidrológico con suelo normal. Después, la curva se ajusta con el desborde observado el 30 de octubre.</p>
         </div>
       </div>
     </div>
