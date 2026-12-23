@@ -17,7 +17,8 @@ export function useProgress(run: boolean, ms: number) {
     let frame = 0;
     const t0 = performance.now();
     const tick = (now: number) => {
-      const v = Math.min(1, (now - t0) / ms);
+      // El primer cuadro puede traer una hora anterior a `t0`: sin el mínimo, el avance saldría negativo.
+      const v = Math.min(1, Math.max(0, (now - t0) / ms));
       setP(v);
       if (v < 1) frame = requestAnimationFrame(tick);
     };
