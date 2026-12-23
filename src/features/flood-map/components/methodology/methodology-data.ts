@@ -1,12 +1,11 @@
 /**
  * Datos reales de los gráficos de la metodología (19/12/2026).
  *
- * Lluvia: hora a hora (mm), hora de Galápagos, desde la primera hora de la tormenta. La
- * tormenta se corta como en el visor: empieza con 1 mm/h y termina tras 3 horas secas.
- * Cada estación tiene su propia tormenta (su inicio). Parte alta = Miconia; Puerto Ayora = M0191 y,
- * donde no hay dato, EPMAPASC (archivo de 5 min de sati-archivo-lluvia).
+ * Lluvia: hora a hora (mm) en la cuenca, hora de Galápagos, desde la primera hora de la tormenta (empieza con
+ * 1 mm/h y termina tras 3 horas secas). Como en el servidor (`basinRain`): 0,62 · parte alta + 0,38 · parte baja;
+ * arriba, el promedio de Miconia y El Manzanillo (las que tengan dato); abajo, la que más marca.
  * Caudal: modelo HEC-HMS calibrado en La Cascada (m³/s cada 15 min, desde que empieza a crecer).
- * Generado con analisis-galapagos/modelacion_la_cascada/hec_hms (umbral_historicos/lluvia_5min_gal.csv
+ * Generado con analisis-galapagos/modelacion_la_cascada/hec_hms (umbral_historicos/cuenca_dos_estaciones.csv
  * e hidrogramas_eventos_espacial_5min.csv).
  */
 
@@ -14,24 +13,19 @@ import type { SoilState } from "../../galapagos-report";
 
 export type EventId = "30oct" | "21nov" | "16dic";
 
-export interface RainSeries {
-  name: string;
-  color: string;
-  /** Inicio de la tormenta en esta estación: [año, mes (1-12), día, hora] de Galápagos. */
-  start: [number, number, number, number];
-  /** Lluvia de cada hora (mm). */
-  mm: number[];
-}
+type Start = [number, number, number, number];
 
 export interface RainEvent {
   id: EventId;
   label: string;
-  series: [RainSeries, RainSeries];
-  /** El suelo antes de la tormenta: 38, 194 y 63 mm en los 5 días previos en la cuenca. */
+  /** El suelo antes de la tormenta: 39, 194 y 63 mm en los 5 días previos en la cuenca. */
   soil: SoilState;
-  /** Lo que pasó de verdad. */
-  observed: string;
-  flooded: boolean;
+  /** Inicio de la tormenta: [año, mes (1-12), día, hora] de Galápagos. */
+  start: Start;
+  /** Lluvia de cada hora en la cuenca (mm). */
+  mm: number[];
+  /** Animación de HEC-RAS: horas de la tormenta en que empieza y termina. */
+  video: { src: string; from: number; to: number };
 }
 
 export const RAIN_EVENTS: RainEvent[] = [
@@ -39,36 +33,33 @@ export const RAIN_EVENTS: RainEvent[] = [
     id: "30oct",
     label: "30 de octubre",
     soil: "normal",
-    series: [
-      { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 10, 30, 14], mm: [8.7, 28.7, 14.0, 9.6, 13.0, 46.4, 63.0, 50.3, 40.1, 18.1, 14.2, 21.8, 18.1, 6.6, 4.8, 3.0] },
-      { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 10, 30, 16], mm: [19.1, 18.0, 1.8, 2.2, 7.4, 0.3, 29.2, 26.1, 36.8, 34.9, 13.8, 1.6] },
-    ],
-    observed: "Hubo poca agua hacia las 21:00 y la inundación fuerte hacia la 01:00 del 31.",
-    flooded: true,
+    start: [2026, 10, 30, 14],
+    mm: [5.05, 12.16, 13.87, 12.11, 12.54, 26.48, 53.52, 28.32, 37.71, 19.85, 22.79, 27.58, 15.47, 3.96, 3.2, 1.67],
+    video: { src: "/videos/galapagos/la-cascada-30oct", from: 4, to: 15 },
   },
   {
     id: "21nov",
     label: "21 de noviembre",
     soil: "wet",
-    series: [
-      { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 11, 20, 20], mm: [4.6, 5.1, 5.8, 2.8, 0.0, 36.8, 36.1, 18.0, 16.0, 3.8, 3.3, 7.2, 21.5, 20.4, 6.2, 4.1, 1.8, 0.0, 0.0, 2.5] },
-      { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 11, 20, 19], mm: [2.3, 4.3, 2.0, 8.4, 0.0, 1.5, 0.0, 24.9, 29.7, 37.3, 12.5, 10.4, 23.6, 43.2, 15.0, 3.8, 3.1, 0.2, 0.0, 2.8, 5.5] },
-    ],
-    observed: "El barrio se inundó en la madrugada, menos que el 30 de octubre. La hora exacta está por confirmar.",
-    flooded: true,
+    start: [2026, 11, 20, 20],
+    mm: [5.1, 4.34, 6.85, 1.24, 0.57, 25.97, 30.8, 24.32, 22.36, 6.99, 6.38, 14.85, 30.87, 17.86, 5.03, 3.52, 1.18, 0, 1.14, 3.82],
+    video: { src: "/videos/galapagos/la-cascada-21nov", from: 4, to: 18 },
   },
   {
     id: "16dic",
     label: "16 de diciembre",
     soil: "wet",
-    series: [
-      { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 12, 16, 7], mm: [2.0, 1.0, 3.1, 1.0, 0.0, 6.1, 57.9, 8.7, 14.9, 7.4, 0.8, 0.2, 0.8, 6.3, 8.7, 2.0] },
-      { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 12, 16, 5], mm: [1.2, 5.7, 9.6, 5.4, 2.1, 1.4, 0.0, 0.0, 0.1, 0.7, 12.1, 6.3, 3.3, 0.1, 1.0, 7.6, 1.1] },
-    ],
-    observed: "Llovió fuerte en la parte alta y bajó agua por La Cascada, pero no se desbordó.",
-    flooded: false,
+    start: [2026, 12, 16, 6],
+    mm: [2.63, 5.12, 2.86, 2.54, 1.38, 0, 5.21, 35.01, 6.09, 14.55, 8.81, 2.43, 0.1, 1.48, 8.09, 4.66, 1.14],
+    video: { src: "/videos/galapagos/la-cascada-16dic", from: 6, to: 18 },
   },
 ];
+
+/** Horas de tormenta por segundo de video: 30 cuadros por segundo y 8 cuadros cada 5 minutos (animacion_evento.py). */
+export const VIDEO_HOURS_PER_SECOND = 0.3125;
+
+/** Los 5 días previos al 30 de octubre en la cuenca (mm por hora), solo con Miconia arriba, como el servidor clasifica el suelo. */
+export const BEFORE_30OCT = [0, 0.12, 0, 0, 0, 0, 0, 0, 0.19, 0, 0, 0, 0, 0, 0, 0, 0.12, 0, 0.19, 0.81, 0, 0.31, 0, 0.12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2.54, 0.62, 0.93, 0, 0, 0, 0, 0, 0, 0, 0.03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.19, 0.31, 0.81, 0.12, 0, 2.36, 0.81, 0.19, 0.12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.19, 0.46, 2.48, 0.62, 0.19, 0.19, 0, 1.07, 0.12, 0.04, 1.45, 2.29, 4.25, 7.76, 3.54, 1.62, 0.61, 0.31, 0.74];
 
 /** Caudal del modelo en La Cascada (m³/s cada 15 minutos). */
 export const MODEL_FLOW: Record<EventId, number[]> = {

@@ -109,10 +109,10 @@ export interface BasinRain {
 }
 
 /** El pronóstico de la cuenca: el de la parte alta y el de la baja con el peso de cada una, en las horas que traen los dos. */
-export function basinForecast(high: RainForecast | null | undefined, low: RainForecast | null | undefined): RainForecast | null {
+export function basinForecast(high: RainForecast | null | undefined, low: RainForecast | null | undefined, weight = 0.62): RainForecast | null {
   if (!high || !low) return null;
   const below = new Map(forecastHours(low).map((hour) => [Date.parse(hour.time), hour]));
-  const mix = (up: number, down: number) => 0.62 * up + 0.38 * down;
+  const mix = (up: number, down: number) => weight * up + (1 - weight) * down;
   const hours = forecastHours(high).flatMap((hour) => {
     const other = below.get(Date.parse(hour.time));
     return other ? [{ time: hour.time, mm: mix(hour.mm, other.mm), lowMm: mix(hour.lowMm, other.lowMm), highMm: mix(hour.highMm, other.highMm) }] : [];

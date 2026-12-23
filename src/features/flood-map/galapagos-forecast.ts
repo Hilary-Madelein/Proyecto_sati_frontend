@@ -173,13 +173,13 @@ export async function stationForecast(station: ForecastStation): Promise<RainFor
   return value;
 }
 
-/** El pronóstico de la cuenca de La Cascada, con el de Miconia (o El Manzanillo) y el de Puerto Ayora; null si falta alguno. */
+/** El pronóstico de la cuenca de La Cascada, con el promedio de Miconia y El Manzanillo (o el que haya) y el de Puerto Ayora; null si falta alguno. */
 export async function santaCruzBasinForecast(stations: readonly ForecastStation[]): Promise<RainForecast | null> {
   const first = (codes: string[]) => codes.map((code) => stations.find((station) => station.code === code && station.lat != null && station.lng != null)).find(Boolean);
   const of = async (codes: string[]) => {
     const station = first(codes);
     return station ? stationForecast(station) : null;
   };
-  const [high, low] = await Promise.all([of(["AW-MICONIA", "AW-MANZANILLO"]), of(["AW-EPMAPASC", "M0191"])]);
-  return basinForecast(high, low);
+  const [miconia, manzanillo, low] = await Promise.all([of(["AW-MICONIA"]), of(["AW-MANZANILLO"]), of(["AW-EPMAPASC", "M0191"])]);
+  return basinForecast(basinForecast(miconia, manzanillo, 0.5) ?? miconia ?? manzanillo, low);
 }

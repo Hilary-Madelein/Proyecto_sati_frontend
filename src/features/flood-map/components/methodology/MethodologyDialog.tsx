@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { IconTile } from "@/components/ui/IconTile";
 import { ChevronDownIcon, CloseIcon, CloudRainIcon, MaximizeIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
-import { CurveRaceVisual, DataFlowVisual, IslandVisual, LevelSimulator, ModelFlowVisual } from "./visuals";
+import { CurveRaceVisual, DataFlowVisual, IslandVisual, LevelSimulator, ModelFlowVisual, NormalSoilVisual } from "./visuals";
 
 interface MethodologyDialogProps {
   open: boolean;
@@ -15,8 +15,8 @@ interface MethodologyDialogProps {
  * Ventana para el público: cómo funciona la alerta de lluvia de Galápagos, en diapositivas
  * cortas. Se lee hacia abajo o, con «Ver como presentación», una a una en pantalla completa
  * (flechas, espacio o los botones; Esc sale). Las cifras son las del backend
- * (`santa-cruz-alert.ts`, `galapagos-rain.ts`): si cambian allá, cambiarlas aquí. La curva
- * es `criticalMm`, la misma de los gráficos de las estaciones. Gráficos en visuals.tsx, datos en
+ * (`santa-cruz-alert.ts`, `galapagos-rain.ts`): si cambian allá, cambiarlas aquí. Las
+ * curvas son `CASCADA_CURVES`, las mismas de los gráficos de las estaciones. Gráficos en visuals.tsx, datos en
  * methodology-data.ts y videos en public/videos/galapagos.
  */
 export function MethodologyDialog({ open, onClose }: MethodologyDialogProps) {
@@ -226,8 +226,13 @@ const SLIDES: Slide[] = [
   },
   {
     kicker: "La curva de umbral",
-    title: "¿La tormenta cruza la curva?",
+    title: "¿La tormenta cruza las curvas?",
     body: (_big, active) => <CurveRaceVisual active={active} />,
+  },
+  {
+    kicker: "El suelo antes de la tormenta",
+    title: "La lluvia de 5 días y las tres curvas",
+    body: (_big, active) => <NormalSoilVisual active={active} />,
   },
   {
     kicker: "Cómo lo estamos comprobando",

@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { criticalMm, type SoilState } from "../../galapagos-report";
-import { MODEL_FLOW, MODEL_OVERFLOW, RAIN_EVENTS, type EventId } from "./methodology-data";
+import { CASCADA_CURVES, curveMm, type SoilState } from "../../galapagos-report";
+import { BEFORE_30OCT, MODEL_FLOW, MODEL_OVERFLOW, RAIN_EVENTS, VIDEO_HOURS_PER_SECOND, type EventId, type RainEvent } from "./methodology-data";
 
 /* ---------- Utilidades de animación ---------- */
 
@@ -392,129 +392,249 @@ export function CurveRaceVisual({ active }: { active: boolean }) {
   );
 }
 
-const startMs = (s: [number, number, number, number]) => Date.UTC(s[0], s[1] - 1, s[2], s[3]);
+const running = (mm: number[]) => mm.reduce<number[]>((a, v) => [...a, a[a.length - 1] + v], [0]);
+/** Lo acumulado a las `t` horas, interpolado dentro de cada hora. */
+const at = (acc: number[], t: number) => {
+  const i = Math.min(acc.length - 2, Math.floor(t));
+  return acc[i] + (acc[i + 1] - acc[i]) * (Math.min(t, acc.length - 1) - i);
+};
+/** La hora en que lo acumulado alcanza cada curva, al cierre de la hora, como en el panel. */
+const crossings = (acc: number[], soil: SoilState, start: RainEvent["start"]) =>
+  CASCADA_CURVES.flatMap((curve) => {
+    const hour = acc.findIndex((mm, h) => h > 0 && mm >= curveMm(curve, h, soil));
+    return hour === -1 ? [] : [{ curve, hour, time: clock(start, hour).time }];
+  });
 
-/** Lo acumulado de una serie horaria, interpolado dentro de cada hora. */
-function accumulator(mm: number[], soil: SoilState) {
-  const acc = mm.reduce<number[]>((a, v) => [...a, a[a.length - 1] + v], [0]);
-  const at = (h: number) => {
-    const i = Math.max(0, Math.min(mm.length - 1, Math.floor(h)));
-    return acc[i] + (acc[i + 1] - acc[i]) * (Math.min(h, mm.length) - i);
-  };
-  let cross: number | null = null;
-  for (let h = 0.05; h <= mm.length; h += 0.02) if (at(h) >= criticalMm(h, soil)) { cross = h; break; }
-  const maxPct = Math.round(Math.max(...acc.slice(1).map((v, i) => (v / criticalMm(i + 1, soil)) * 100)));
-  return { acc, at, cross, maxPct };
-}
-
+/** Las tres curvas a la izquierda y la animación de HEC-RAS a la derecha: el video marca la hora de las dos. */
 function CurveRace({ id, active }: { id: EventId; active: boolean }) {
   const ev = RAIN_EVENTS.find((e) => e.id === id)!;
   const [ref, seen] = useSeen<HTMLDivElement>();
-  const t0 = Math.min(...ev.series.map((s) => startMs(s.start)));
-  const lines = ev.series.map((s) => ({ ...s, off: (startMs(s.start) - t0) / 3_600_000, n: s.mm.length, ...accumulator(s.mm, ev.soil) }));
-  const total = Math.max(...lines.map((l) => l.off + l.n));
-  const N = Math.max(...lines.map((l) => l.n));
-  const p = useProgress(active && seen, total * 600);
-  const g = p * total;
-  const first = new Date(t0);
-  const origin: [number, number, number, number] = [first.getUTCFullYear(), first.getUTCMonth() + 1, first.getUTCDate(), first.getUTCHours()];
-  const now = clock(origin, g);
-  const state = lines.map((l) => {
-    const h = Math.max(0, Math.min(l.n, g - l.off));
-    const crossed = l.cross !== null && h >= l.cross;
-    return { ...l, h, crossed, pct: h > 0.05 ? Math.round((l.at(h) / criticalMm(h, ev.soil)) * 100) : 0, crossAt: l.cross !== null ? clock(l.start, l.cross) : null };
-  });
-  const firstCross = state.filter((s) => s.crossed).sort((a, b) => a.off + (a.cross ?? 0) - (b.off + (b.cross ?? 0)))[0];
-  const W = 760, H = 380, L = 58, R = 20, T = 20, B = 48;
-  const ymax = Math.max(140, Math.ceil((Math.max(...lines.map((l) => l.acc[l.n]), criticalMm(N, ev.soil)) * 1.1) / 20) * 20);
-  const x = (h: number) => L + (h / N) * (W - L - R);
+  const video = useRef<HTMLVideoElement>(null);
+  const n = ev.mm.length;
+  const [t, setT] = useState(() => (reducedMotion() ? n : ev.video.from));
+  const [paused, setPaused] = useState(true);
+  const run = active && seen;
+  useEffect(() => {
+    const node = video.current;
+    if (!run || !node || reducedMotion()) return;
+    node.playbackRate = 2;
+    node.play().catch(() => {});
+  }, [run]);
+  useEffect(() => {
+    const node = video.current;
+    if (paused || !node) return;
+    let frame = 0;
+    const tick = () => {
+      setT(Math.min(ev.video.to, n, ev.video.from + node.currentTime * VIDEO_HOURS_PER_SECOND));
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [paused, ev, n]);
+  const acc = running(ev.mm);
+  const crossed = crossings(acc, ev.soil, ev.start).filter((c) => t >= c.hour);
+  const W = 760, H = 440, L = 58, R = 146, T = 14, B = 52, SPAN = 20, ymax = 320;
+  const x = (h: number) => L + (h / SPAN) * (W - L - R);
   const y = (mm: number) => H - B - (mm / ymax) * (H - T - B);
-  const curve = Array.from({ length: 80 }, (_, i) => (N * (i + 1)) / 80).map((h) => `${x(h)},${y(criticalMm(h, ev.soil))}`);
-  const step = ymax > 240 ? 40 : 20;
+  // Las barras de lluvia, debajo del mapa.
+  const bx = (h: number) => 46 + (h / SPAN) * 660;
+  const by = (mm: number) => 162 - (mm / 60) * 128;
+  const line = [...acc.slice(0, Math.floor(t) + 1).map((mm, i) => `${x(i)},${y(mm)}`), `${x(t)},${y(at(acc, t))}`].join(" ");
   return (
-    <div ref={ref} className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Tormenta del ${ev.label} frente a la curva de umbral, en Miconia y en Puerto Ayora`}>
-        {Array.from({ length: ymax / step + 1 }, (_, i) => i * step).map((mm) => (
+    <div ref={ref} className="grid items-center gap-4 lg:grid-cols-[1.15fr_1fr]">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={`Tormenta del ${ev.label} frente a las tres curvas de La Cascada`}>
+        {[0, 50, 100, 150, 200, 250, 300].map((mm) => (
           <g key={mm}>
             <line x1={L} x2={W - R} y1={y(mm)} y2={y(mm)} stroke="#e2e8f0" />
-            <text x={L - 8} y={y(mm) + 4} textAnchor="end" fontSize="12" fill="#64748b">{mm}</text>
+            <text x={L - 8} y={y(mm) + 4} textAnchor="end" fontSize="13" fill="#64748b">{mm}</text>
           </g>
         ))}
-        {Array.from({ length: Math.floor(N / 2) + 1 }, (_, i) => i * 2).map((h) => (
-          <text key={h} x={x(h)} y={H - B + 18} textAnchor="middle" fontSize="12" fill="#64748b">{h} h</text>
+        {[0, 4, 8, 12, 16, 20].map((h) => (
+          <text key={h} x={x(h)} y={H - B + 19} textAnchor="middle" fontSize="13" fill="#64748b">{clock(ev.start, h).time}</text>
         ))}
-        <text x={(L + W - R) / 2} y={H - 8} textAnchor="middle" fontSize="12" fill="#475569">Horas desde que empezó a llover en cada estación</text>
-        <text x={16} y={(T + H - B) / 2} textAnchor="middle" fontSize="12" fill="#475569" transform={`rotate(-90 16 ${(T + H - B) / 2})`}>Lluvia acumulada (mm)</text>
-        <polygon points={`${x(0)},${y(0)} ${curve.join(" ")} ${x(N)},${y(ymax)} ${x(0)},${y(ymax)}`} fill="#fee2e2" opacity=".55" />
-        <text x={x(N * 0.04)} y={y(ymax) + 18} fontSize="12" fontWeight="700" fill="#b91c1c">Zona de desborde</text>
-        <polyline points={curve.join(" ")} fill="none" stroke="#dc2626" strokeWidth="3.5" />
-        <text x={x(N * 0.12)} y={y(criticalMm(N * 0.12, ev.soil)) - 10} fontSize="12" fontWeight="700" fill="#dc2626" stroke="#fff" strokeWidth="3" paintOrder="stroke">Curva de umbral{ev.soil === "wet" ? " (suelo húmedo)" : ""}</text>
-        {state.map((s) => {
-          const pts = [`${x(0)},${y(0)}`, ...s.acc.slice(1).map((v, i) => [i + 1, v] as const).filter(([h]) => h <= s.h).map(([h, v]) => `${x(h)},${y(v)}`), `${x(s.h)},${y(s.at(s.h))}`];
-          return (
-            <g key={s.name}>
-              <polyline points={pts.join(" ")} fill="none" stroke={s.color} strokeWidth="4" strokeLinejoin="round" />
-              {s.h > 0 && <circle cx={x(s.h)} cy={y(s.at(s.h))} r="6" fill={s.color} />}
-              {s.crossed && s.cross !== null && (
-                <g>
-                  <circle cx={x(s.cross)} cy={y(criticalMm(s.cross, ev.soil))} r="10" fill="none" stroke={s.color} strokeWidth="3">
-                    <animate attributeName="r" values="10;22;10" dur="1.4s" repeatCount="indefinite" />
-                    <animate attributeName="opacity" values="1;.3;1" dur="1.4s" repeatCount="indefinite" />
-                  </circle>
-                  <circle cx={x(s.cross)} cy={y(criticalMm(s.cross, ev.soil))} r="6" fill="#dc2626" stroke={s.color} strokeWidth="2" />
-                </g>
-              )}
-            </g>
-          );
-        })}
+        <text x={(L + W - R) / 2} y={H - 10} textAnchor="middle" fontSize="13" fill="#475569">Hora de Galápagos · {ev.soil === "wet" ? "Suelo húmedo" : "Suelo normal"}</text>
+        <text x={16} y={(T + H - B) / 2} textAnchor="middle" fontSize="13" fill="#475569" transform={`rotate(-90 16 ${(T + H - B) / 2})`}>Lluvia acumulada en la cuenca (mm)</text>
+        {CASCADA_CURVES.map((curve, i) => (
+          <g key={curve.key}>
+            <polyline points={Array.from({ length: 101 }, (_, k) => Math.max(0.05, k / 5)).map((h) => `${x(h)},${y(curveMm(curve, h, ev.soil))}`).join(" ")} fill="none" stroke={curve.color} strokeWidth="3" />
+            <text x={W - R + 6} y={y(curveMm(curve, SPAN, ev.soil)) + 4 + (i === 2 ? -3 : i === 1 ? 1 : 3)} fontSize="12" fontWeight="700" fill={curve.color}>{curve.label}</text>
+          </g>
+        ))}
+        <polyline points={line} fill="none" stroke="#0f172a" strokeWidth="4" strokeLinejoin="round" />
+        <circle cx={x(t)} cy={y(at(acc, t))} r="6" fill="#0f172a" />
+        {crossed.map(({ curve, hour, time }, i) => (
+          <g key={curve.key}>
+            <circle cx={x(hour)} cy={y(acc[hour])} r={8 + 5 * crossed.slice(0, i).filter((c) => c.hour === hour).length} fill="none" stroke={curve.color} strokeWidth="3.5" />
+            {!crossed.slice(0, i).some((c) => c.hour === hour) && (
+              <text x={x(hour) - 16} y={y(acc[hour]) - 4} textAnchor="end" fontSize="15" fontWeight="700" fill="#0f172a" stroke="#fff" strokeWidth="4" paintOrder="stroke">{time}</text>
+            )}
+          </g>
+        ))}
       </svg>
-      <div className="space-y-3 text-[0.85em]">
-        <div className="rounded-xl bg-slate-900 p-4 text-white">
-          <p className="text-slate-300">{now.day}</p>
-          <p className="text-[2.2em] leading-none font-bold tabular-nums">{now.time}</p>
-          <ul className="mt-3 space-y-1">
-            {state.map((s) => (
-              <li key={s.name} className="flex items-center gap-2">
-                <span className="h-1 w-5 shrink-0 rounded-full" style={{ backgroundColor: s.color === "#1d4ed8" ? "#60a5fa" : "#c4b5fd" }} />
-                <span className="text-slate-300">{s.name.split(" (")[0]}</span>
-                <span className="ml-auto tabular-nums">
-                  <strong>{Math.round(s.at(s.h))} mm</strong> · <strong style={{ color: s.pct >= 100 ? "#f87171" : undefined }}>{s.pct} %</strong>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-        {firstCross ? (
-          <div className="animate-[fadein_.4s_ease-out] rounded-xl border-2 border-red-500 bg-red-50 p-4 text-red-900">
-            <p className="text-[1.15em] font-bold">¡Cruzó la curva!</p>
-            {state.filter((s) => s.crossed && s.crossAt).map((s) => (
-              <p key={s.name} className="mt-1">
-                <strong>{s.name.split(" (")[0]}:</strong> {s.crossAt!.time} del {s.crossAt!.day}
-              </p>
-            ))}
-            <p className="mt-1">Con este criterio, aquí La Cascada se desborda hacia el barrio.</p>
-          </div>
-        ) : p >= 1 ? (
-          <div className="animate-[fadein_.4s_ease-out] rounded-xl border-2 border-emerald-500 bg-emerald-50 p-4 text-emerald-900">
-            <p className="text-[1.15em] font-bold">No cruzó la curva</p>
-            <p className="mt-1">
-              Llegó como mucho al {state.map((s) => `${s.maxPct} % en ${s.name.split(" (")[0]}`).join(" y al ")}: con este criterio, La Cascada no se desborda.
-            </p>
-          </div>
-        ) : (
-          <p className="rounded-xl bg-white p-4 text-slate-600 ring-1 ring-slate-200">Cada línea suma la lluvia de una estación desde que empezó la tormenta: azul, Miconia (parte alta); morada, Puerto Ayora.</p>
-        )}
-        {p >= 1 && (
-          <p className="animate-[fadein_.4s_ease-out] rounded-xl bg-white p-4 text-slate-700 ring-1 ring-slate-200">
-            <strong>Lo que pasó:</strong> {ev.observed}
-          </p>
-        )}
+      {/* Del video solo se ve el mapa; debajo, las barras con la misma lluvia de la curva. */}
+      <div className="overflow-hidden rounded-xl bg-[#0e1116] shadow-lg">
+      <button
+        type="button"
+        onClick={() => (video.current?.paused ? video.current.play().catch(() => {}) : video.current?.pause())}
+        aria-label={paused ? "Reproducir la animación" : "Pausar la animación"}
+        className="relative block aspect-[720/478] w-full overflow-hidden"
+      >
+        <video
+          ref={video}
+          muted
+          playsInline
+          preload={run ? "auto" : "none"}
+          poster={`${ev.video.src}.jpg`}
+          onPlay={() => setPaused(false)}
+          onPause={() => setPaused(true)}
+          className="absolute inset-x-0 top-0 aspect-[4/5] w-full max-w-none -translate-y-[2.6%]"
+        >
+          <source src={`${ev.video.src}.mp4`} type="video/mp4" />
+        </video>
+      </button>
+      <svg viewBox="0 0 720 190" className="block w-full" role="img" aria-label="Lluvia de cada hora en la cuenca">
+        <text x="14" y="20" fontSize="17" fontWeight="700" fill="#e2e8f0">Lluvia de cada hora (mm)</text>
+        {[20, 40, 60].map((mm) => (
+          <g key={mm}>
+            <line x1="46" x2="706" y1={by(mm)} y2={by(mm)} stroke="#fff" opacity=".12" />
+            <text x="38" y={by(mm) + 5} textAnchor="end" fontSize="15" fill="#94a3b8">{mm}</text>
+          </g>
+        ))}
+        {ev.mm.map((mm, i) => (
+          <g key={i}>
+            <rect x={bx(i) + 2} y={by(mm)} width={bx(1) - bx(0) - 4} height={by(0) - by(mm)} fill="#3a4452" />
+            {t > i && <rect x={bx(i) + 2} y={by(mm)} width={(bx(1) - bx(0) - 4) * Math.min(1, t - i)} height={by(0) - by(mm)} fill="#4fc3f7" />}
+          </g>
+        ))}
+        <line x1="46" x2="706" y1={by(0)} y2={by(0)} stroke="#64748b" />
+        <line x1={bx(t)} x2={bx(t)} y1="28" y2={by(0)} stroke="#fff" strokeWidth="1.5" />
+        {[0, 4, 8, 12, 16, 20].map((h) => (
+          <text key={h} x={bx(h)} y="182" textAnchor={h === 20 ? "end" : "middle"} fontSize="15" fill="#cbd5e1">{clock(ev.start, h).time}</text>
+        ))}
+      </svg>
       </div>
     </div>
   );
 }
 
-/* ---------- 5. El modelo: caudal en La Cascada ---------- */
+/* ---------- 5. Suelo normal: los 5 días previos y la tormenta ---------- */
+
+export function NormalSoilVisual({ active }: { active: boolean }) {
+  const [round, setRound] = useState(0);
+  return (
+    <div className="space-y-3">
+      <Replay onClick={() => setRound((r) => r + 1)} />
+      <NormalSoil key={round} active={active} />
+    </div>
+  );
+}
+
+const OCT30 = RAIN_EVENTS[0];
+const BEFORE = running(BEFORE_30OCT);
+const STORM = running(OCT30.mm);
+const STORM_CROSSES = crossings(STORM, OCT30.soil, OCT30.start);
+/** Parte de la animación que ocupan los días previos. */
+const BEFORE_SHARE = 0.35;
+
+function NormalSoil({ active }: { active: boolean }) {
+  const [ref, seen] = useSeen<HTMLDivElement>();
+  const p = useProgress(active && seen, 15_000);
+  const days = BEFORE_30OCT.length, hours = OCT30.mm.length;
+  const b = Math.min(1, p / BEFORE_SHARE) * days;
+  const h = Math.max(0, (p - BEFORE_SHARE) / (1 - BEFORE_SHARE)) * hours;
+  const storming = p >= BEFORE_SHARE;
+  const now = clock(OCT30.start, storming ? h : b - days);
+  const crossed = STORM_CROSSES.filter((c) => h >= c.hour);
+  const W = 760, H = 440, L = 58, R = 146, T = 14, base = 310, bars = 400, SPAN = 24, ymax = 320, bmax = 60;
+  // Los días previos van más apretados que la tormenta: 5 días a la izquierda y 24 horas a la derecha.
+  const M = L + (W - L - R) * 0.4;
+  const xb = (t: number) => L + (t / days) * (M - L);
+  const xs = (t: number) => M + (t / SPAN) * (W - R - M);
+  const y = (mm: number) => base - (mm / ymax) * (base - T);
+  const bar = (mm: number) => (mm / bmax) * (bars - base - 22);
+  const path = (acc: number[], x: (t: number) => number, t: number) =>
+    [...acc.slice(0, Math.floor(t) + 1).map((mm, i) => `${x(i)},${y(mm)}`), `${x(t)},${y(at(acc, t))}`].join(" ");
+  return (
+    <div ref={ref} className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="30 de octubre: lluvia de los 5 días previos y tormenta frente a las tres curvas de suelo normal">
+        <rect x={L} y={T} width={M - L} height={bars - T} fill="#e0f2fe" opacity=".6" />
+        {[0, 50, 100, 150, 200, 250, 300].map((mm) => (
+          <g key={mm}>
+            <line x1={L} x2={W - R} y1={y(mm)} y2={y(mm)} stroke="#e2e8f0" />
+            <text x={L - 8} y={y(mm) + 4} textAnchor="end" fontSize="12" fill="#64748b">{mm}</text>
+          </g>
+        ))}
+        <line x1={L} x2={W - R} y1={bars} y2={bars} stroke="#94a3b8" />
+        <line x1={M} x2={M} y1={T} y2={bars} stroke="#475569" strokeWidth="1.5" />
+        {[1, 2, 3, 4].map((d) => (
+          <text key={d} x={xb(d * 24)} y={bars + 17} textAnchor="middle" fontSize="12" fill="#64748b">{25 + d} oct</text>
+        ))}
+        {[0, 6, 12, 18, 24].map((t) => (
+          <text key={t} x={xs(t)} y={bars + 17} textAnchor="middle" fontSize="12" fill="#64748b">{clock(OCT30.start, t).time}</text>
+        ))}
+        <text x={(L + M) / 2} y={bars + 35} textAnchor="middle" fontSize="13" fontWeight="700" fill="#0369a1">5 días previos</text>
+        <text x={(M + W - R) / 2} y={bars + 35} textAnchor="middle" fontSize="13" fontWeight="700" fill="#334155">Tormenta del 30 de octubre</text>
+        <text x={16} y={(T + base) / 2} textAnchor="middle" fontSize="12" fill="#475569" transform={`rotate(-90 16 ${(T + base) / 2})`}>Lluvia acumulada (mm)</text>
+        <text x={L - 8} y={bars - 32} textAnchor="end" fontSize="11" fill="#64748b">Cada</text>
+        <text x={L - 8} y={bars - 19} textAnchor="end" fontSize="11" fill="#64748b">hora</text>
+        {BEFORE_30OCT.map((mm, i) => mm > 0 && b >= i + 1 && <rect key={i} x={xb(i)} y={bars - bar(mm)} width={(M - L) / days} height={bar(mm)} fill="#0284c7" />)}
+        {OCT30.mm.map((mm, i) => {
+          const part = Math.max(0, Math.min(1, h - i));
+          return part > 0 && <rect key={i} x={xs(i) + 1} y={bars - bar(mm * part)} width={xs(1) - xs(0) - 2} height={bar(mm * part)} fill="#334155" />;
+        })}
+        {CASCADA_CURVES.map((curve) => (
+          <g key={curve.key} opacity={storming ? 1 : 0.35} style={{ transition: "opacity .6s" }}>
+            <polyline points={Array.from({ length: 121 }, (_, i) => Math.max(0.05, i / 5)).map((t) => `${xs(t)},${y(curveMm(curve, t))}`).join(" ")} fill="none" stroke={curve.color} strokeWidth="3" />
+            <text x={W - R + 6} y={y(curveMm(curve, SPAN)) + 4} fontSize="12" fontWeight="700" fill={curve.color}>{curve.label}</text>
+          </g>
+        ))}
+        <polyline points={path(BEFORE, xb, b)} fill="none" stroke="#0284c7" strokeWidth="3.5" strokeLinejoin="round" />
+        {storming ? (
+          <text x={M - 8} y={y(BEFORE[days]) - 10} textAnchor="end" fontSize="15" fontWeight="700" fill="#0369a1">{Math.round(BEFORE[days])} mm</text>
+        ) : (
+          <circle cx={xb(b)} cy={y(at(BEFORE, b))} r="6" fill="#0284c7" />
+        )}
+        {storming && (
+          <>
+            <polyline points={path(STORM, xs, h)} fill="none" stroke="#0f172a" strokeWidth="4" strokeLinejoin="round" />
+            <circle cx={xs(h)} cy={y(at(STORM, h))} r="6" fill="#0f172a" />
+          </>
+        )}
+        {crossed.map(({ curve, hour, time }) => (
+          <g key={curve.key}>
+            <circle cx={xs(hour)} cy={y(STORM[hour])} r="8" fill="#fff" stroke={curve.color} strokeWidth="3.5" />
+            <text x={xs(hour) - 13} y={y(STORM[hour]) - 3} textAnchor="end" fontSize="14" fontWeight="700" fill="#0f172a" stroke="#fff" strokeWidth="4" paintOrder="stroke">{time}</text>
+          </g>
+        ))}
+      </svg>
+      <div className="space-y-3 text-[0.85em]">
+        <div className="rounded-xl bg-slate-900 p-4 text-white">
+          <p className="text-slate-300">{now.day}</p>
+          <p className="text-[2.2em] leading-none font-bold tabular-nums">{now.time}</p>
+          <p className="mt-3 flex justify-between gap-2"><span className="text-slate-300">5 días previos</span><strong className="tabular-nums">{Math.round(at(BEFORE, b))} mm</strong></p>
+          <p className="mt-1 flex justify-between gap-2"><span className="text-slate-300">Tormenta</span><strong className="tabular-nums">{Math.round(at(STORM, h))} mm</strong></p>
+        </div>
+        <p className="rounded-xl bg-white p-4 text-slate-700 ring-1 ring-slate-200">
+          {storming ? <><strong>Suelo normal:</strong> cayeron entre 36 y 53 mm en los 5 días previos.</> : "Primero se suma la lluvia de los 5 días previos: dice cuán mojado está el suelo."}
+        </p>
+        {crossed.length > 0 && (
+          <ul className="animate-[fadein_.4s_ease-out] space-y-1 rounded-xl border-2 border-red-500 bg-red-50 p-4 text-red-900">
+            {crossed.map(({ curve, time }) => (
+              <li key={curve.key} className="flex items-center gap-2">
+                <span className="size-3 shrink-0 rounded-full" style={{ backgroundColor: curve.color }} />
+                {curve.label}
+                <strong className="ml-auto tabular-nums">{time}</strong>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="text-[0.85em] text-slate-500">Lluvia promedio de la cuenca, hora de Galápagos. Las curvas se ajustaron con esta tormenta.</p>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- 6. El modelo: caudal en La Cascada ---------- */
 
 const MODEL_EVENTS: { id: EventId; label: string }[] = RAIN_EVENTS.map(({ id, label }) => ({ id, label }));
 
