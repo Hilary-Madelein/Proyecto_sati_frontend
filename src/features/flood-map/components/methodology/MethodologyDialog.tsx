@@ -203,7 +203,7 @@ const SLIDES: Slide[] = [
     body: () => (
       <>
         <p className="mb-3 max-w-3xl leading-relaxed">
-          En los desbordes de 2026, el agua que entró a Puerto Ayora bajó de la parte alta por <strong>La Cascada</strong>.
+          Es una <strong>inundación fluvial</strong>: el agua que baja de la parte alta desborda <strong>La Cascada</strong> y entra a Puerto Ayora.
         </p>
         <IslandVisual />
       </>

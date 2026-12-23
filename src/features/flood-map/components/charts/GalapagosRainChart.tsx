@@ -6,7 +6,7 @@ import { formatHour } from "@/lib/format";
 import { satiClientGet } from "@/lib/api/sati-client";
 import { STATION_HOURLY_BAR_COLOR } from "../../constants";
 import { forecastLevel, santaCruzBasinForecast, stationForecast } from "../../galapagos-forecast";
-import { BASIN_TEXT, type BasinRain, CASCADA_CURVES, SCENARIO_LABELS, criticalMm, curveMm, downloadGalapagosReport, eventPeak3h, triggerText, SANTA_CRUZ_NETWORK_RULE, type SantaCruzNetwork, stormForecast, stormHourTime, stormMass, stormPercent, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading, type SoilMoisture, soilText } from "../../galapagos-report";
+import { BASIN_TEXT, type BasinRain, CASCADA_CURVES, SCENARIO_LABELS, criticalMm, curveMm, downloadGalapagosReport, eventPeak3h, lastStorm, triggerText, SANTA_CRUZ_NETWORK_RULE, type SantaCruzNetwork, stormForecast, stormHourTime, stormMass, stormPercent, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading, type SoilMoisture, soilText } from "../../galapagos-report";
 import type { WeatherStationHour } from "../../types";
 
 /**
@@ -361,20 +361,12 @@ function Intensity({ recent, hours }: { recent: RecentRain | null; hours: Weathe
 
 /** Parte alta de Santa Cruz: suelo mojado desde esta lluvia en las 24 horas previas (mm). */
 const WET_PREV_MM = 80;
-/** Los cortes de la lluvia en 3 horas que deciden el nivel (como en el backend). */
-const THREE_HOUR_LINES: Record<"low" | "high", { mm: number; label: string; color: string }[]> = {
-  high: [
-    { mm: 25, label: "amarilla", color: "#ca8a04" },
-    { mm: 45, label: "naranja", color: "#ea580c" },
-    { mm: 90, label: "roja", color: "#dc2626" },
-  ],
-  low: [{ mm: 70, label: "roja", color: "#dc2626" }],
-};
-const THREE = { height: 118, top: 8, right: 52, bottom: 16 };
+/** `least`: la escala llega al menos a estos mm, para que una llovizna no parezca un aguacero. */
+const THREE = { height: 118, top: 8, right: 4, bottom: 16, least: 25 };
 
-/** La lluvia de cada hora de las últimas 24 (barras) y la de 3 horas (línea), con los cortes del nivel. */
+/** La lluvia de cada hora de las últimas 24 (barras) y la de 3 horas (línea). */
 function ThreeHourBars({ station }: { station: GalapagosStationRain }) {
-  const { height, top, right, bottom } = THREE;
+  const { height, top, right, bottom, least } = THREE;
   const [active, setActive] = useState<number | null>(null);
   const points = (station.twoDays ?? []).filter((point): point is { hour: number; accumulatedMm: number; mm: number; time: string } => point.mm != null && Boolean(point.time));
   const sums = points.map((_, index) => points.slice(Math.max(0, index - 2), index + 1).reduce((total, point) => total + point.mm, 0));
@@ -382,10 +374,9 @@ function ThreeHourBars({ station }: { station: GalapagosStationRain }) {
   const shown = points.slice(from);
   const shownSums = sums.slice(from);
   if (shown.length === 0) return null;
-  const lines = THREE_HOUR_LINES[station.zone ?? "low"];
   const plotRight = WIDTH - right;
   const baseline = height - bottom;
-  const max = Math.max(lines[0].mm, ...shownSums) * 1.1;
+  const max = Math.max(least, ...shownSums) * 1.1;
   const y = (mm: number) => baseline - (Math.min(mm, max) / max) * (baseline - top);
   const slot = plotRight / shown.length;
   const gap = slot > 4 ? 1.5 : 0.6;
@@ -395,16 +386,6 @@ function ThreeHourBars({ station }: { station: GalapagosStationRain }) {
   const summary = `Lluvia en ${station.island}, últimas ${shown.length} horas: ${shown.map((point, index) => `${formatHour(point.time)} ${formatMm(point.mm)} mm (3 h: ${formatMm(shownSums[index])})`).join(", ")}.`;
   return (
     <svg viewBox={`0 0 ${WIDTH} ${height}`} className="mt-1 w-full touch-pan-y" role="img" aria-label={summary} onPointerLeave={() => setActive(null)}>
-      {lines
-        .filter((line) => line.mm <= max)
-        .map((line) => (
-          <g key={line.mm}>
-            <line x1={0} x2={plotRight} y1={y(line.mm)} y2={y(line.mm)} stroke={line.color} strokeDasharray="4 3" strokeWidth={1} />
-            <text x={plotRight + 3} y={y(line.mm) + 3} fill={line.color} fontSize={9}>
-              {line.mm} {line.label}
-            </text>
-          </g>
-        ))}
       {shown.map((point, index) => (
         <g key={point.time} onPointerEnter={() => setActive(index)} onPointerDown={() => setActive(index)}>
           <title>{`De ${formatHour(start(point.time))} a ${formatHour(point.time)}: ${formatMm(point.mm)} mm · en 3 h: ${formatMm(shownSums[index])} mm`}</title>
@@ -1020,7 +1001,7 @@ function TwoDayChart({ station, now, upper, lower }: { station: GalapagosStation
 const DURATION = { height: 124, top: 8, right: 30, bottom: 18, left: 6, hours: 24, ticks: [3, 6, 12, 24] };
 
 /**
- * El umbral de inundación de La Cascada: las tres curvas (agua a los pies, a la cintura y al cuello)
+ * El umbral de inundación de La Cascada: las tres curvas (0,3 m, 1 m y 1,5 m de agua)
  * y lo acumulado de la tormenta desde su inicio (morado). Manda la curva más alta que alcanzó.
  */
 function CriticalCurveChart({ station: own, stations, basin }: { station: GalapagosStationRain; stations: GalapagosStationRain[]; basin?: BasinRain | null }) {
@@ -1041,9 +1022,11 @@ function CriticalCurveChart({ station: own, stations, basin }: { station: Galapa
   const reference = Math.round(criticalMm(1, soil));
   const storm = stormMass(points, station.event, soil);
   const ahead = stormForecast(storm, station.forecast);
-  const hours = storm?.mass.length ?? 0;
+  const past = lastStorm(points, station.event);
+  const drawn = storm ?? past;
+  const hours = drawn?.mass.length ?? 0;
   const span = Math.max(24, Math.ceil((hours + 1) / 6) * 6, Math.ceil((ahead.at(-1)?.hour ?? 0) / 6) * 6);
-  const max = Math.max(curveMm(CASCADA_CURVES[2], span, soil), ahead.at(-1)?.mm ?? 0, ...(storm?.mass ?? [])) * 1.12;
+  const max = Math.max(curveMm(CASCADA_CURVES[2], span, soil), ahead.at(-1)?.mm ?? 0, ...(drawn?.mass ?? [])) * 1.12;
   const plotRight = WIDTH - right;
   const baseline = height - bottom;
   const x = (hour: number) => left + (hour / span) * (plotRight - left);
@@ -1063,10 +1046,10 @@ function CriticalCurveChart({ station: own, stations, basin }: { station: Galapa
         {CASCADA_CURVES.map((curve) => (
           <polyline key={curve.key} points={Array.from({ length: span * 4 + 1 }, (_, index) => `${x(index / 4)},${y(curveMm(curve, index / 4, soil))}`).join(" ")} fill="none" stroke={curve.color} strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" />
         ))}
-        {storm && (
+        {drawn && (
           <>
-            <polyline points={[`${x(0)},${y(0)}`, ...storm.mass.map((mm, index) => `${x(index + 1)},${y(mm)}`)].join(" ")} fill="none" stroke="#7c3aed" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-            {storm.crosses.map(({ curve, hour, mm }, index) => (
+            <polyline points={[`${x(0)},${y(0)}`, ...drawn.mass.map((mm, index) => `${x(index + 1)},${y(mm)}`)].join(" ")} fill="none" stroke="#7c3aed" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+            {drawn.crosses.map(({ curve, hour, mm }, index) => (
               <circle key={curve.key} cx={x(hour)} cy={y(mm)} r={3.5 + index * 2} fill="none" stroke={curve.color} strokeWidth={1.2} />
             ))}
           </>
@@ -1081,7 +1064,7 @@ function CriticalCurveChart({ station: own, stations, basin }: { station: Galapa
           </g>
         ))}
       </svg>
-      <p className="text-center text-[10px] text-slate-500">{storm ? `Horas desde que empezó la tormenta (${recordHourLabel(storm.startTime)})` : ahead.length > 0 ? "Horas desde ahora" : "Horas desde que empezó la tormenta"}</p>
+      <p className="text-center text-[10px] text-slate-500">{storm ? `Horas desde que empezó la tormenta (${recordHourLabel(storm.startTime)})` : ahead.length > 0 && !past ? "Horas desde ahora" : "Horas desde que empieza la tormenta"}</p>
 
       <ul className="mt-1 space-y-0.5 text-[11px] text-slate-600">
         {[...CASCADA_CURVES].reverse().map((curve) => (
@@ -1090,11 +1073,11 @@ function CriticalCurveChart({ station: own, stations, basin }: { station: Galapa
           </Key>
         ))}
         <Key color="#7c3aed" height={2}>
-          Acumulado de la tormenta{storm ? <> desde las {recordHourLabel(storm.startTime)}: <strong className="text-slate-900 tabular-nums">{formatMm(station.event?.totalMm ?? storm.mass.at(-1) ?? 0)} mm</strong>{reached ? "" : ` (${percent} % de los ${Math.round(criticalMm(storm.mass.length, soil))} mm con que se desborda)`}</> : ""}
+          {past ? "Última tormenta" : "Acumulado de la tormenta"}{past && <>, desde las {recordHourLabel(past.startTime)}: <strong className="text-slate-900 tabular-nums">{formatMm(past.mass.at(-1) ?? 0)} mm</strong></>}{storm ? <> desde las {recordHourLabel(storm.startTime)}: <strong className="text-slate-900 tabular-nums">{formatMm(station.event?.totalMm ?? storm.mass.at(-1) ?? 0)} mm</strong>{reached ? "" : ` (${percent} % de los ${Math.round(criticalMm(storm.mass.length, soil))} mm con que se desborda)`}</> : ""}
         </Key>
         {ahead.length > 0 && (
           <Key color={COLORS.forecast} dashed>
-            Pronóstico: <strong className="text-slate-900 tabular-nums">~{Math.round(ahead.at(-1)!.mm)} mm</strong>
+            Pronóstico{storm ? "" : " desde ahora"}: <strong className="text-slate-900 tabular-nums">~{Math.round(ahead.at(-1)!.mm)} mm</strong>
           </Key>
         )}
         {reached && storm && (
