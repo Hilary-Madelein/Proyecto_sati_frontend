@@ -49,7 +49,7 @@ function clock(start: [number, number, number, number], hours: number) {
   return { time: `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`, day: `${d.getUTCDate()} de ${MONTHS[d.getUTCMonth()]}` };
 }
 
-function EventPicker({ value, onChange, options }: { value: EventId; onChange: (id: EventId) => void; options: { id: EventId; label: string }[] }) {
+function EventPicker<T extends string>({ value, onChange, options }: { value: T; onChange: (id: T) => void; options: { id: T; label: string }[] }) {
   return (
     <div className="flex flex-wrap gap-1.5" role="group" aria-label="Elegir tormenta">
       {options.map((o) => (
@@ -636,10 +636,11 @@ function NormalSoil({ active }: { active: boolean }) {
 
 /* ---------- 6. El modelo: caudal en La Cascada ---------- */
 
-const MODEL_EVENTS: { id: EventId; label: string }[] = RAIN_EVENTS.map(({ id, label }) => ({ id, label }));
+type ModelEventId = keyof typeof MODEL_FLOW;
+const MODEL_EVENTS: { id: ModelEventId; label: string }[] = [...RAIN_EVENTS.map(({ id, label }) => ({ id, label })), { id: "22dic", label: "22 de diciembre" }];
 
 export function ModelFlowVisual({ active }: { active: boolean }) {
-  const [id, setId] = useState<EventId>("30oct");
+  const [id, setId] = useState<ModelEventId>("30oct");
   const [round, setRound] = useState(0);
   return (
     <div className="space-y-3">
@@ -656,7 +657,7 @@ function Stage({ on, children }: { on: boolean; children: ReactNode }) {
   return <span className={cn("rounded-full px-3 py-1.5 font-semibold transition-all duration-500", on ? "bg-sky-700 text-white shadow" : "bg-slate-100 text-slate-400")}>{children}</span>;
 }
 
-function ModelFlow({ id, active }: { id: EventId; active: boolean }) {
+function ModelFlow({ id, active }: { id: ModelEventId; active: boolean }) {
   const q = MODEL_FLOW[id];
   const n = q.length - 1;
   const [ref, seen] = useSeen<HTMLDivElement>();
