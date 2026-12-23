@@ -227,7 +227,7 @@ const SLIDES: Slide[] = [
     body: (_big, active) => <CurveRaceVisual active={active} />,
   },
   {
-    kicker: "Ahora mismo",
+    kicker: "La lluvia frente a las curvas",
     title: "SATI en operación: Santa Cruz",
     body: (_big, active) => <LiveAlertVisual active={active} />,
   },

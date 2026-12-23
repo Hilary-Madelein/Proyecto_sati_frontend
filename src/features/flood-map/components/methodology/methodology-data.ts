@@ -18,8 +18,10 @@ type Start = [number, number, number, number];
 export interface RainEvent {
   id: EventId;
   label: string;
-  /** El suelo antes de la tormenta: 39, 194, 63 y 105 mm en los 5 días previos en la cuenca. */
+  /** El suelo antes de la tormenta. */
   soil: SoilState;
+  /** Lluvia de los 5 días previos en la cuenca (mm). */
+  before: number;
   /** Inicio de la tormenta: [año, mes (1-12), día, hora] de Galápagos. */
   start: Start;
   /** Lluvia de cada hora en la cuenca (mm). */
@@ -33,6 +35,7 @@ export const RAIN_EVENTS: RainEvent[] = [
     id: "30oct",
     label: "30 de octubre",
     soil: "normal",
+    before: 39,
     start: [2026, 10, 30, 14],
     mm: [5.05, 12.16, 13.87, 12.11, 12.54, 26.48, 53.52, 28.32, 37.71, 19.85, 22.79, 27.58, 15.47, 3.96, 3.2, 1.67],
     video: { src: "/videos/galapagos/la-cascada-30oct", from: 4, to: 15 },
@@ -41,6 +44,7 @@ export const RAIN_EVENTS: RainEvent[] = [
     id: "21nov",
     label: "21 de noviembre",
     soil: "wet",
+    before: 194,
     start: [2026, 11, 20, 20],
     mm: [5.1, 4.34, 6.85, 1.24, 0.57, 25.97, 30.8, 24.32, 22.36, 6.99, 6.38, 14.85, 30.87, 17.86, 5.03, 3.52, 1.18, 0, 1.14, 3.82],
     video: { src: "/videos/galapagos/la-cascada-21nov", from: 4, to: 18 },
@@ -49,6 +53,7 @@ export const RAIN_EVENTS: RainEvent[] = [
     id: "16dic",
     label: "16 de diciembre",
     soil: "wet",
+    before: 63,
     start: [2026, 12, 16, 6],
     mm: [2.63, 5.12, 2.86, 2.54, 1.38, 0, 5.21, 35.01, 6.09, 14.55, 8.81, 2.43, 0.1, 1.48, 8.09, 4.66, 1.14],
     video: { src: "/videos/galapagos/la-cascada-16dic", from: 6, to: 18 },
@@ -57,6 +62,7 @@ export const RAIN_EVENTS: RainEvent[] = [
     id: "22dic",
     label: "22 de diciembre",
     soil: "wet",
+    before: 105,
     start: [2026, 12, 22, 12],
     mm: [27.47, 26.05, 1.27],
     video: { src: "/videos/galapagos/la-cascada-22dic", from: 0, to: 8 },

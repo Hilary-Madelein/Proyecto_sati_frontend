@@ -205,14 +205,14 @@ export function CurveRaceVisual({ active }: { active: boolean }) {
   );
 }
 
-const running = (mm: number[]) => mm.reduce<number[]>((a, v) => [...a, a[a.length - 1] + v], [0]);
+export const running = (mm: number[]) => mm.reduce<number[]>((a, v) => [...a, a[a.length - 1] + v], [0]);
 /** Lo acumulado a las `t` horas, interpolado dentro de cada hora. */
 export const at = (acc: number[], t: number) => {
   const i = Math.min(acc.length - 2, Math.floor(t));
   return acc[i] + (acc[i + 1] - acc[i]) * (Math.min(t, acc.length - 1) - i);
 };
 /** La hora en que lo acumulado alcanza cada curva, al cierre de la hora, como en el panel. */
-const crossings = (acc: number[], soil: SoilState, start: RainEvent["start"]) =>
+export const crossings = (acc: number[], soil: SoilState, start: RainEvent["start"]) =>
   CASCADA_CURVES.flatMap((curve) => {
     const hour = acc.findIndex((mm, h) => h > 0 && mm >= curveMm(curve, h, soil));
     return hour === -1 ? [] : [{ curve, hour, time: clock(start, hour).time }];
