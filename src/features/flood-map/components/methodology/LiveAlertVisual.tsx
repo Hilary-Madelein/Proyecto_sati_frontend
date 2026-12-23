@@ -59,7 +59,7 @@ const VIEWS: { id: ViewId; label: string }[] = [
 
 export function LiveAlertVisual({ active }: { active: boolean }) {
   const live = useLive();
-  const [id, setId] = useState<ViewId>("live");
+  const [id, setId] = useState<ViewId>("30oct");
   const [round, setRound] = useState(0);
   const key = `${id}-${round}`;
   return (
