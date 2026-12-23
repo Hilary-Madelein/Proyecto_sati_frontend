@@ -100,6 +100,27 @@ export function eventSummary(totalMm: string, event: RainEvent | null | undefine
   return event.ended ? `${totalMm} mm, evento terminado` : `${totalMm} mm en este evento`;
 }
 
+/** La lluvia promedio de la cuenca de La Cascada (0,62 parte alta + 0,38 parte baja), con que se ajustaron las curvas. */
+export interface BasinRain {
+  points: { hour: number; accumulatedMm: number; mm: number; time: string }[];
+  event: RainEvent | null;
+  /** El suelo antes de la tormenta en curso (o ahora). */
+  soil: SoilMoisture | null;
+}
+
+/** El pronóstico de la cuenca: el de la parte alta y el de la baja con el peso de cada una, en las horas que traen los dos. */
+export function basinForecast(high: RainForecast | null | undefined, low: RainForecast | null | undefined): RainForecast | null {
+  if (!high || !low) return null;
+  const below = new Map(forecastHours(low).map((hour) => [Date.parse(hour.time), hour]));
+  const mix = (up: number, down: number) => 0.62 * up + 0.38 * down;
+  const hours = forecastHours(high).flatMap((hour) => {
+    const other = below.get(Date.parse(hour.time));
+    return other ? [{ time: hour.time, mm: mix(hour.mm, other.mm), lowMm: mix(hour.lowMm, other.lowMm), highMm: mix(hour.highMm, other.highMm) }] : [];
+  });
+  const total = (key: "mm" | "lowMm" | "highMm") => hours.reduce((sum, hour) => sum + hour[key], 0);
+  return hours.length > 0 ? { hours, totalMm: total("mm"), lowMm: total("lowMm"), highMm: total("highMm") } : null;
+}
+
 export interface GalapagosReportInput {
   code: string;
   island: string;
@@ -116,6 +137,10 @@ export interface GalapagosReportInput {
   now: { hour: number; accumulatedMm: number; mm?: number; time?: string }[];
   /** El evento que se acumula; null si no ha llovido desde ayer. */
   event?: RainEvent | null;
+  /** El suelo antes de la tormenta. */
+  soil?: SoilMoisture | null;
+  /** En Santa Cruz, la lluvia de la cuenca y su pronóstico: con ella va el umbral de La Cascada, no con la de la estación. */
+  basin?: (BasinRain & { forecast: RainForecast | null }) | null;
   upper: ReportLimit;
   lower: ReportLimit;
   sea?: SeaReading | null;
@@ -445,28 +470,56 @@ export function galapagosReportSvg(input: GalapagosReportInput): string {
 
   // El umbral de inundación, debajo de todo.
   const points = now.filter((point): point is { hour: number; accumulatedMm: number; mm: number; time: string } => point.mm != null && Boolean(point.time));
-  push(criticalPanel(points, event, input.marks, height + 30, left, right, input.island, forecast));
+  push(criticalPanel(points, event, input.marks, height + 30, left, right, input.island, forecast, input.soil));
   const full = height + CRITICAL_PANEL;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${full}" viewBox="0 0 ${W} ${full}" font-family="${FONT}"><rect width="${W}" height="${full}" fill="${C.surface}"/>${parts.join("")}</svg>`;
 }
 
 /**
- * Curva de umbral de La Cascada (Puerto Ayora): la lluvia (mm) que en `duration` horas
- * desborda La Cascada, P = 69,6 · D^0,257. Se cruza cuando lo acumulado desde que empezó la
- * tormenta alcanza la curva a esa misma hora de la tormenta.
+ * Las tres curvas de La Cascada (Puerto Ayora), con suelo normal: la lluvia (mm) acumulada desde que empezó la tormenta,
+ * P = a · D^b, con que el agua llega a los pies (se desborda), a la cintura y al cuello. Solo son
+ * para este panel: no cambian la alerta de Santa Cruz.
  *
- * Desde el 19/12/2026 es la curva de bloques alternos del modelo calibrado de La Cascada (HEC-HMS +
- * HEC-RAS, suelo AMC II, desborde con ~170 m³/s), acordada con Felipe Duque; reemplaza a la de
- * F. Plaza (59,606 · D^0,2576), con la misma forma y unos 17 % más alta. Se ajustó con la lluvia
- * promedio de la cuenca (0,62 Miconia + 0,38 parte baja). Cálculo en
- * analisis-galapagos/modelacion_la_cascada/hec_hms (curva_umbral_metodos.py).
+ * La forma (b) es la del modelo calibrado (HEC-HMS + HEC-RAS, bloques alternos, 19/12/2026). La altura
+ * (a) se ajustó el 23/12/2026 a lo observado el 30/10 en Galápagos: desborde a las 22:00 y 1,5 m a las
+ * 00:00 (la cintura, a las 23:00, sale del modelo), con la lluvia promedio de la cuenca
+ * (0,62 Miconia + 0,38 parte baja). Antes: 69,6; 81,1 y 87,8.
  */
-export function criticalMm(duration: number): number {
-  return 69.6 * Math.max(0, duration) ** 0.257;
+export const CASCADA_CURVES = [
+  { key: "feet", label: "Agua a los pies", a: 97.4, b: 0.247, color: "#ca8a04" },
+  { key: "waist", label: "Agua a la cintura", a: 118, b: 0.237, color: "#ea580c" },
+  { key: "neck", label: "Agua al cuello (1,5 m)", a: 128.6, b: 0.233, color: "#dc2626" },
+] as const;
+
+export type CascadaCurve = (typeof CASCADA_CURVES)[number];
+
+/** El suelo antes de la tormenta, por la lluvia de los 5 días previos en la cuenca: seco < 36 mm, húmedo > 53 (lo calcula el servidor). */
+export type SoilState = "dry" | "normal" | "wet";
+export interface SoilMoisture {
+  state: SoilState;
+  mm5d: number;
 }
 
-/** Línea de referencia de lluvia (mm) que se marca entrecortada en el gráfico del umbral (la curva en 1 h). */
-export const CRITICAL_REFERENCE_MM = 70;
+/**
+ * Cuánto cambian las curvas con el suelo: el cociente entre la curva de desborde del modelo con suelo
+ * seco (AMC I) o húmedo (AMC III) y la normal (AMC II), k · D^e. Con suelo húmedo basta el 61 % de la
+ * lluvia en 1 h y el 77 % en 24 h; seco, hace falta el 156 % y el 137 %.
+ */
+const SOIL_FACTOR: Record<SoilState, { k: number; e: number }> = { dry: { k: 1.556, e: -0.0408 }, normal: { k: 1, e: 0 }, wet: { k: 0.611, e: 0.0728 } };
+const SOIL_LABEL: Record<SoilState, string> = { dry: "Suelo seco", normal: "Suelo normal", wet: "Suelo húmedo" };
+
+/** "Suelo húmedo: 143 mm en los 5 días previos". */
+export const soilText = (soil: SoilMoisture | null | undefined) =>
+  soil ? `${SOIL_LABEL[soil.state]}: ${Math.round(soil.mm5d)} mm en los 5 días previos` : "Suelo: sin datos de los 5 días previos; curvas de suelo normal";
+
+/** Lo que pide una curva (mm) a esas horas de la tormenta, según el suelo. */
+export const curveMm = (curve: CascadaCurve, duration: number, soil: SoilState = "normal") => {
+  const { k, e } = SOIL_FACTOR[soil];
+  return curve.a * k * Math.max(0, duration) ** (curve.b + e);
+};
+
+/** La primera curva: con cuánta lluvia se desborda La Cascada. */
+export const criticalMm = (duration: number, soil: SoilState = "normal") => curveMm(CASCADA_CURVES[0], duration, soil);
 
 /** Alto del reporte de Santa Cruz (sin límites de M0191: la lluvia en 3 horas y el evento). */
 const SC_H = 1030;
@@ -647,7 +700,12 @@ export function santaCruzReportSvg(input: GalapagosReportInput): string {
 
   // Umbral de inundación de La Cascada (parte baja): dónde vamos frente a la curva.
   const height = santaCruzReportHeight() + extra;
-  push(criticalPanel(points, input.event, input.marks, SC_H - 170 + extra, left, right, input.island, input.forecast));
+  const basin = input.basin;
+  push(
+    basin
+      ? criticalPanel(basin.points, basin.event, input.marks, SC_H - 170 + extra, left, right, input.island, basin.forecast, basin.soil, true)
+      : criticalPanel(points, input.event, input.marks, SC_H - 170 + extra, left, right, input.island, input.forecast, input.soil),
+  );
 
   // Pie
   const foot: string[] = [];
@@ -685,15 +743,15 @@ function stormStart(points: readonly { mm: number }[], index: number): number {
 
 /** La tormenta en curso frente a la curva de umbral. */
 export interface StormMass {
-  /** Primera hora de la tormenta (ISO 8601). */
+  /** Cuándo empezó la tormenta: el inicio de su primera hora (ISO 8601). */
   startTime: string;
   /** Índice en los puntos de la primera hora de la tormenta; negativo si empezó antes del primer punto. */
   startIndex: number;
   /** Lluvia acumulada desde el inicio al final de cada hora (la primera es la hora 1). */
   mass: number[];
-  /** El primer cruce: la hora de la tormenta (1…) en que lo acumulado alcanzó la curva, y cuánto iba; null si no cruzó. */
-  cross: { hour: number; mm: number } | null;
-  /** Lo acumulado sobre la curva: a la última hora o, si ya cruzó, lo más que la pasó. */
+  /** Las curvas que cruzó, de la más baja a la más alta: la hora de la tormenta (1…) en que lo acumulado la alcanzó, y cuánto iba. */
+  crosses: { curve: CascadaCurve; hour: number; mm: number }[];
+  /** Lo acumulado a la última hora, sobre la primera curva. */
   share: number;
 }
 
@@ -702,20 +760,21 @@ export interface StormMass {
  * Manda el evento que calcula el servidor (mismo corte: 3 horas secas), que ve más
  * atrás que los puntos: si empezó antes del primer punto, lo que cayó antes (`carriedMm`) entra
  * repartido en esas horas. Sin evento, se busca el inicio en los puntos. null si no hay tormenta.
- * Cruza el umbral cuando lo acumulado desde el inicio alcanza la curva.
+ * Cruza una curva cuando lo acumulado desde el inicio la alcanza.
  */
-export function stormMass(points: readonly { mm: number; time: string }[], event?: RainEvent | null): StormMass | null {
+export function stormMass(points: readonly { mm: number; time: string }[], event?: RainEvent | null, soil: SoilState = "normal"): StormMass | null {
   if (points.length === 0 || event?.ended || event === null) return null;
   let startIndex: number;
   let before: number[] = [];
   if (event) {
     const first = Date.parse(points[0].time);
     const begin = Date.parse(event.start);
-    if (begin < first) {
-      const missing = Math.round((first - begin) / 3_600_000);
+    // La hora de cada punto es la de su final: la primera de la tormenta termina una hora después de `start`.
+    const missing = Math.round((first - begin) / 3_600_000) - 1;
+    if (missing > 0) {
       before = Array.from({ length: missing }, () => event.carriedMm / missing);
       startIndex = -missing;
-    } else startIndex = points.findIndex((point) => Date.parse(point.time) >= begin);
+    } else startIndex = points.findIndex((point) => Date.parse(point.time) > begin);
     if (startIndex === -1) return null;
   } else {
     startIndex = stormStart(points, points.length - 1);
@@ -725,23 +784,22 @@ export function stormMass(points: readonly { mm: number; time: string }[], event
   const round = (mm: number) => Math.round(mm * 10) / 10;
   let total = 0;
   const mass = rain.map((mm) => round((total += mm)));
-  const shares = mass.map((mm, index) => mm / criticalMm(index + 1));
-  const crossIndex = shares.findIndex((value) => value >= 1);
-  const cross = crossIndex === -1 ? null : { hour: crossIndex + 1, mm: mass[crossIndex] };
-  const share = cross ? Math.max(...shares) : (shares.at(-1) ?? 0);
-  const startTime = new Date(Date.parse(points[0].time) + startIndex * 3_600_000).toISOString();
-  return { startTime, startIndex, mass, cross, share };
+  const crosses = CASCADA_CURVES.flatMap((curve) => {
+    const index = mass.findIndex((mm, at) => mm >= curveMm(curve, at + 1, soil));
+    return index === -1 ? [] : [{ curve, hour: index + 1, mm: mass[index] }];
+  });
+  const share = (mass.at(-1) ?? 0) / criticalMm(mass.length, soil);
+  const startTime = new Date(Date.parse(points[0].time) + (startIndex - 1) * 3_600_000).toISOString();
+  return { startTime, startIndex, mass, crosses, share };
 }
 
-/** El porcentaje de la curva que se muestra; si no ha cruzado, a lo más 99. */
+/** El porcentaje de la primera curva que se muestra mientras no la cruza: a lo más 99. */
 export function stormPercent(storm: StormMass | null): number {
-  if (!storm) return 0;
-  const percent = Math.round(storm.share * 100);
-  return storm.cross ? percent : Math.min(99, percent);
+  return storm ? Math.min(99, Math.round(storm.share * 100)) : 0;
 }
 
-/** La hora (ISO 8601) de una hora de la tormenta, contando desde 1. */
-export const stormHourTime = (storm: StormMass, hour: number) => new Date(Date.parse(storm.startTime) + (hour - 1) * 3_600_000).toISOString();
+/** Cuándo termina una hora de la tormenta, contando desde 1 (ISO 8601). */
+export const stormHourTime = (storm: StormMass, hour: number) => new Date(Date.parse(storm.startTime) + hour * 3_600_000).toISOString();
 
 /**
  * Lo pronosticado a continuación de la tormenta, en horas desde que empezó; sin tormenta en curso,
@@ -749,44 +807,49 @@ export const stormHourTime = (storm: StormMass, hour: number) => new Date(Date.p
  */
 export function stormForecast(storm: StormMass | null, forecast: RainForecast | null | undefined): { hour: number; mm: number }[] {
   const from = storm ? { hour: storm.mass.length, mm: storm.mass.at(-1) ?? 0 } : { hour: 0, mm: 0 };
-  return forecastCurve(forecast, storm?.startTime ?? forecast?.hours[0]?.time, from, Infinity);
+  return forecastCurve(forecast, storm ? stormHourTime(storm, 1) : forecast?.hours[0]?.time, from, Infinity);
 }
+
+/** De qué lluvia habla el panel en Santa Cruz. */
+export const BASIN_TEXT = "Lluvia promedio de la cuenca (parte alta y Puerto Ayora)";
 
 /** Colores del gráfico del umbral: acumulado de la tormenta y línea de referencia. */
 const STORM_COLORS = { mass: "#7c3aed", reference: "#9ca3af" };
 
 /**
- * El umbral de inundación de La Cascada: la curva de umbral (rojo) y lo acumulado de la tormenta
- * desde su inicio (morado). Se cruza cuando lo acumulado alcanza la curva.
+ * El umbral de inundación de La Cascada: las tres curvas (agua a los pies, a la cintura y al cuello)
+ * y lo acumulado de la tormenta desde su inicio (morado). Manda la curva más alta que alcanzó.
  */
-function criticalPanel(points: readonly { mm: number; time: string }[], event: RainEvent | null | undefined, marks: GalapagosReportInput["marks"], y0: number, left: number, right: number, island: string, forecast?: RainForecast | null): string {
+function criticalPanel(points: readonly { mm: number; time: string }[], event: RainEvent | null | undefined, marks: GalapagosReportInput["marks"], y0: number, left: number, right: number, island: string, forecast?: RainForecast | null, soilNow?: SoilMoisture | null, isBasin = false): string {
   const parts: string[] = [];
   const push = (part: string) => parts.push(part);
-  const storm = stormMass(points, event);
+  const soil = soilNow?.state ?? "normal";
+  const reference = Math.round(criticalMm(1, soil));
+  const storm = stormMass(points, event, soil);
   const ahead = stormForecast(storm, forecast);
-  // Sin cruzar, nunca se redondea a 100.
-  const percent = stormPercent(storm);
-  // Neutro: no es la alerta (que manda arriba); solo rojo si cruzó la curva.
-  const color = storm?.cross ? "#dc2626" : C.ink;
+  const reached = storm?.crosses.at(-1) ?? null;
+  // Neutro: no es la alerta (que manda arriba); solo toma color si cruzó una curva.
+  const color = reached?.curve.color ?? C.ink;
 
   push(`<line x1="${left}" x2="${right + 80}" y1="${y0 - 20}" y2="${y0 - 20}" stroke="${C.grid}" stroke-width="2"/>`);
   push(text(left, y0 + 20, `Umbral de inundación de La Cascada (${island === "Santa Cruz" ? "" : "curva de Santa Cruz; "}referencia, no cambia la alerta)`, { size: 22, fill: C.ink, weight: 700 }));
-  push(text(left, y0 + 72, storm?.cross ? `Cruzó el umbral: ${percent} %` : `Vamos en ${percent} % del umbral`, { size: 40, fill: color, weight: 800 }));
+  push(text(left, y0 + 72, reached ? `Cruzó la curva: ${reached.curve.label.toLowerCase()}` : `Vamos en ${stormPercent(storm)} % de la primera curva`, { size: 40, fill: color, weight: 800 }));
   const since = storm ? `${hourOf(storm.startTime)} del ${dayOf(storm.startTime)}` : "";
-  let detail = `Sin tormenta en curso. La curva pide unos ${fmt(criticalMm(1), 0)} mm en 1 h o ${fmt(criticalMm(3), 0)} mm en 3 h.`;
-  if (storm?.cross) {
-    const at = stormHourTime(storm, storm.cross.hour);
-    detail = `Tormenta desde las ${since}. Cruzó a las ${hourOf(at)} del ${dayOf(at)}: ${fmt(storm.cross.mm)} mm acumulados en ${storm.cross.hour} h (la curva pedía ${fmt(criticalMm(storm.cross.hour), 0)} mm).`;
+  let detail = `Sin tormenta en curso. La primera curva pide unos ${fmt(criticalMm(1, soil), 0)} mm en 1 h o ${fmt(criticalMm(3, soil), 0)} mm en 3 h.`;
+  if (storm && reached) {
+    const at = stormHourTime(storm, reached.hour);
+    detail = `Tormenta desde las ${since}. Cruzó a las ${hourOf(at)} del ${dayOf(at)}: ${fmt(reached.mm)} mm acumulados en ${reached.hour} h (la curva pedía ${fmt(curveMm(reached.curve, reached.hour, soil), 0)} mm).`;
   } else if (storm) {
-    detail = `Tormenta desde las ${since}: ${fmt(event?.totalMm ?? storm.mass.at(-1)!)} mm acumulados en ${storm.mass.length} h; para inundar harían falta ${fmt(criticalMm(storm.mass.length), 0)} mm.`;
+    detail = `Tormenta desde las ${since}: ${fmt(event?.totalMm ?? storm.mass.at(-1)!)} mm acumulados en ${storm.mass.length} h; para desbordarse harían falta ${fmt(criticalMm(storm.mass.length, soil), 0)} mm.`;
   }
   push(text(left, y0 + 104, detail, { size: 17, fill: C.ink2 }));
+  push(text(left, y0 + 130, `${soilText(soilNow)}.${isBasin ? ` ${BASIN_TEXT}.` : ""}`, { size: 17, fill: C.ink2, weight: 700 }));
 
   const top = y0 + 150;
   const base = y0 + 400;
   const hours = storm?.mass.length ?? 0;
   const span = Math.max(24, Math.ceil((hours + 1) / 6) * 6, Math.ceil((ahead.at(-1)?.hour ?? 0) / 6) * 6);
-  const max = Math.max(150, criticalMm(span), ahead.at(-1)?.mm ?? 0, ...(storm?.mass ?? [])) * 1.1;
+  const max = Math.max(150, curveMm(CASCADA_CURVES[2], span, soil), ahead.at(-1)?.mm ?? 0, ...(storm?.mass ?? [])) * 1.1;
   const { step } = axis(max / 1.12);
   const x = (hour: number) => left + (hour / span) * (right - left);
   const y = (mm: number) => base - (mm / max) * (base - top);
@@ -802,12 +865,17 @@ function criticalPanel(points: readonly { mm: number; time: string }[], event: R
   push(text((left + right) / 2, base + 50, storm ? `Horas desde que empezó la tormenta (${hourOf(storm.startTime)} del ${dayOf(storm.startTime)})` : ahead.length ? "Horas desde ahora" : "Horas desde que empieza la tormenta", { size: 14, fill: C.ink3, anchor: "middle" }));
   push(`<text transform="translate(${left - 50} ${(top + base) / 2}) rotate(-90)" font-size="15" fill="${C.ink2}" text-anchor="middle">Lluvia (mm)</text>`);
 
-  // Referencia en lo que pide la curva en 1 h, entrecortada y suave.
-  push(`<line x1="${left}" x2="${right}" y1="${y(CRITICAL_REFERENCE_MM)}" y2="${y(CRITICAL_REFERENCE_MM)}" stroke="${STORM_COLORS.reference}" stroke-width="1.2" stroke-dasharray="6 6"/>`);
-  push(text(right, y(CRITICAL_REFERENCE_MM) - 6, `${CRITICAL_REFERENCE_MM} mm (referencia)`, { size: 12.5, fill: STORM_COLORS.reference, anchor: "end" }));
-  // La curva de umbral, desde cero.
-  const curve = Array.from({ length: span * 10 + 1 }, (_, index) => `${index === 0 ? "M" : "L"}${x(index / 10).toFixed(1)},${y(criticalMm(index / 10)).toFixed(1)}`).join(" ");
-  push(`<path d="${curve}" fill="none" stroke="${C.upper}" stroke-width="3" stroke-dasharray="10 6"/>`);
+  // Referencia en lo que pide la primera curva en 1 h, entrecortada y suave.
+  push(`<line x1="${left}" x2="${right}" y1="${y(reference)}" y2="${y(reference)}" stroke="${STORM_COLORS.reference}" stroke-width="1.2" stroke-dasharray="6 6"/>`);
+  push(text(right, y(reference) - 6, `${reference} mm (referencia)`, { size: 12.5, fill: STORM_COLORS.reference, anchor: "end" }));
+  // Las tres curvas, desde cero, con su nombre al final (de arriba abajo, sin encimarse).
+  let labelY = -Infinity;
+  [...CASCADA_CURVES].reverse().forEach((curve) => {
+    const path = Array.from({ length: span * 10 + 1 }, (_, index) => `${index === 0 ? "M" : "L"}${x(index / 10).toFixed(1)},${y(curveMm(curve, index / 10, soil)).toFixed(1)}`).join(" ");
+    push(`<path d="${path}" fill="none" stroke="${curve.color}" stroke-width="3" stroke-dasharray="10 6"/>`);
+    labelY = Math.max(labelY + 16, y(curveMm(curve, span, soil)) + 5);
+    push(text(right + 8, labelY, curve.label, { size: 13, fill: curve.color, weight: 700 }));
+  });
 
   if (storm) {
     (marks ?? []).forEach((mark) => {
@@ -817,20 +885,17 @@ function criticalPanel(points: readonly { mm: number; time: string }[], event: R
     });
     const mass = [`M${x(0)},${y(0)}`, ...storm.mass.map((mm, index) => `L${x(index + 1).toFixed(1)},${y(mm).toFixed(1)}`)].join(" ");
     push(`<path d="${mass}" fill="none" stroke="${STORM_COLORS.mass}" stroke-width="3.5" stroke-linejoin="round"/>`);
-    if (storm.cross) {
-      push(`<circle cx="${x(storm.cross.hour)}" cy="${y(storm.cross.mm)}" r="13" fill="none" stroke="${C.upper}" stroke-width="2.5"/>`);
-    }
+    storm.crosses.forEach(({ curve, hour, mm }) => push(`<circle cx="${x(hour)}" cy="${y(mm)}" r="${8 + 5 * CASCADA_CURVES.indexOf(curve)}" fill="none" stroke="${curve.color}" stroke-width="2.5"/>`));
   }
 
   if (ahead.length) push(`<polyline points="${ahead.map((point) => `${x(point.hour).toFixed(1)},${y(point.mm).toFixed(1)}`).join(" ")}" fill="none" stroke="${C.ink3}" stroke-width="3.5" stroke-dasharray="3 6" stroke-linecap="round"/>`);
 
   // Leyenda.
-  const legend: [string, string][] = [["Curva de umbral", "curve"], ["Acumulado de la tormenta", "mass"]];
+  const legend: [string, string][] = [["Acumulado de la tormenta", "mass"]];
   if (ahead.length) legend.push([`Pronóstico: ~${fmt(ahead.at(-1)!.mm, 0)} mm`, "forecast"]);
   legend.forEach(([label, kind], index) => {
     const ly = top + 18 + index * 24;
     const lx = left + 16;
-    if (kind === "curve") push(`<line x1="${lx}" x2="${lx + 30}" y1="${ly}" y2="${ly}" stroke="${C.upper}" stroke-width="3" stroke-dasharray="8 5"/>`);
     if (kind === "mass") push(`<line x1="${lx}" x2="${lx + 30}" y1="${ly}" y2="${ly}" stroke="${STORM_COLORS.mass}" stroke-width="3.5"/>`);
     if (kind === "forecast") push(`<line x1="${lx}" x2="${lx + 30}" y1="${ly}" y2="${ly}" stroke="${C.ink3}" stroke-width="3.5" stroke-dasharray="3 6" stroke-linecap="round"/>`);
     push(text(lx + 42, ly + 5, label, { size: 14.5, fill: C.ink2, halo: true }));

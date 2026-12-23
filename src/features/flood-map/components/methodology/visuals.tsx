@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { criticalMm } from "../../galapagos-report";
+import { criticalMm, type SoilState } from "../../galapagos-report";
 import { MODEL_FLOW, MODEL_OVERFLOW, RAIN_EVENTS, type EventId } from "./methodology-data";
 
 /* ---------- Utilidades de animación ---------- */
@@ -395,15 +395,15 @@ export function CurveRaceVisual({ active }: { active: boolean }) {
 const startMs = (s: [number, number, number, number]) => Date.UTC(s[0], s[1] - 1, s[2], s[3]);
 
 /** Lo acumulado de una serie horaria, interpolado dentro de cada hora. */
-function accumulator(mm: number[]) {
+function accumulator(mm: number[], soil: SoilState) {
   const acc = mm.reduce<number[]>((a, v) => [...a, a[a.length - 1] + v], [0]);
   const at = (h: number) => {
     const i = Math.max(0, Math.min(mm.length - 1, Math.floor(h)));
     return acc[i] + (acc[i + 1] - acc[i]) * (Math.min(h, mm.length) - i);
   };
   let cross: number | null = null;
-  for (let h = 0.05; h <= mm.length; h += 0.02) if (at(h) >= criticalMm(h)) { cross = h; break; }
-  const maxPct = Math.round(Math.max(...acc.slice(1).map((v, i) => (v / criticalMm(i + 1)) * 100)));
+  for (let h = 0.05; h <= mm.length; h += 0.02) if (at(h) >= criticalMm(h, soil)) { cross = h; break; }
+  const maxPct = Math.round(Math.max(...acc.slice(1).map((v, i) => (v / criticalMm(i + 1, soil)) * 100)));
   return { acc, at, cross, maxPct };
 }
 
@@ -411,7 +411,7 @@ function CurveRace({ id, active }: { id: EventId; active: boolean }) {
   const ev = RAIN_EVENTS.find((e) => e.id === id)!;
   const [ref, seen] = useSeen<HTMLDivElement>();
   const t0 = Math.min(...ev.series.map((s) => startMs(s.start)));
-  const lines = ev.series.map((s) => ({ ...s, off: (startMs(s.start) - t0) / 3_600_000, n: s.mm.length, ...accumulator(s.mm) }));
+  const lines = ev.series.map((s) => ({ ...s, off: (startMs(s.start) - t0) / 3_600_000, n: s.mm.length, ...accumulator(s.mm, ev.soil) }));
   const total = Math.max(...lines.map((l) => l.off + l.n));
   const N = Math.max(...lines.map((l) => l.n));
   const p = useProgress(active && seen, total * 600);
@@ -422,14 +422,14 @@ function CurveRace({ id, active }: { id: EventId; active: boolean }) {
   const state = lines.map((l) => {
     const h = Math.max(0, Math.min(l.n, g - l.off));
     const crossed = l.cross !== null && h >= l.cross;
-    return { ...l, h, crossed, pct: h > 0.05 ? Math.round((l.at(h) / criticalMm(h)) * 100) : 0, crossAt: l.cross !== null ? clock(l.start, l.cross) : null };
+    return { ...l, h, crossed, pct: h > 0.05 ? Math.round((l.at(h) / criticalMm(h, ev.soil)) * 100) : 0, crossAt: l.cross !== null ? clock(l.start, l.cross) : null };
   });
   const firstCross = state.filter((s) => s.crossed).sort((a, b) => a.off + (a.cross ?? 0) - (b.off + (b.cross ?? 0)))[0];
   const W = 760, H = 380, L = 58, R = 20, T = 20, B = 48;
-  const ymax = Math.max(140, Math.ceil((Math.max(...lines.map((l) => l.acc[l.n]), criticalMm(N)) * 1.1) / 20) * 20);
+  const ymax = Math.max(140, Math.ceil((Math.max(...lines.map((l) => l.acc[l.n]), criticalMm(N, ev.soil)) * 1.1) / 20) * 20);
   const x = (h: number) => L + (h / N) * (W - L - R);
   const y = (mm: number) => H - B - (mm / ymax) * (H - T - B);
-  const curve = Array.from({ length: 80 }, (_, i) => (N * (i + 1)) / 80).map((h) => `${x(h)},${y(criticalMm(h))}`);
+  const curve = Array.from({ length: 80 }, (_, i) => (N * (i + 1)) / 80).map((h) => `${x(h)},${y(criticalMm(h, ev.soil))}`);
   const step = ymax > 240 ? 40 : 20;
   return (
     <div ref={ref} className="grid items-start gap-4 lg:grid-cols-[1.6fr_1fr]">
@@ -448,7 +448,7 @@ function CurveRace({ id, active }: { id: EventId; active: boolean }) {
         <polygon points={`${x(0)},${y(0)} ${curve.join(" ")} ${x(N)},${y(ymax)} ${x(0)},${y(ymax)}`} fill="#fee2e2" opacity=".55" />
         <text x={x(N * 0.04)} y={y(ymax) + 18} fontSize="12" fontWeight="700" fill="#b91c1c">Zona de desborde</text>
         <polyline points={curve.join(" ")} fill="none" stroke="#dc2626" strokeWidth="3.5" />
-        <text x={x(N * 0.12)} y={y(criticalMm(N * 0.12)) - 10} fontSize="12" fontWeight="700" fill="#dc2626" stroke="#fff" strokeWidth="3" paintOrder="stroke">Curva de umbral</text>
+        <text x={x(N * 0.12)} y={y(criticalMm(N * 0.12, ev.soil)) - 10} fontSize="12" fontWeight="700" fill="#dc2626" stroke="#fff" strokeWidth="3" paintOrder="stroke">Curva de umbral{ev.soil === "wet" ? " (suelo húmedo)" : ""}</text>
         {state.map((s) => {
           const pts = [`${x(0)},${y(0)}`, ...s.acc.slice(1).map((v, i) => [i + 1, v] as const).filter(([h]) => h <= s.h).map(([h, v]) => `${x(h)},${y(v)}`), `${x(s.h)},${y(s.at(s.h))}`];
           return (
@@ -457,11 +457,11 @@ function CurveRace({ id, active }: { id: EventId; active: boolean }) {
               {s.h > 0 && <circle cx={x(s.h)} cy={y(s.at(s.h))} r="6" fill={s.color} />}
               {s.crossed && s.cross !== null && (
                 <g>
-                  <circle cx={x(s.cross)} cy={y(criticalMm(s.cross))} r="10" fill="none" stroke={s.color} strokeWidth="3">
+                  <circle cx={x(s.cross)} cy={y(criticalMm(s.cross, ev.soil))} r="10" fill="none" stroke={s.color} strokeWidth="3">
                     <animate attributeName="r" values="10;22;10" dur="1.4s" repeatCount="indefinite" />
                     <animate attributeName="opacity" values="1;.3;1" dur="1.4s" repeatCount="indefinite" />
                   </circle>
-                  <circle cx={x(s.cross)} cy={y(criticalMm(s.cross))} r="6" fill="#dc2626" stroke={s.color} strokeWidth="2" />
+                  <circle cx={x(s.cross)} cy={y(criticalMm(s.cross, ev.soil))} r="6" fill="#dc2626" stroke={s.color} strokeWidth="2" />
                 </g>
               )}
             </g>

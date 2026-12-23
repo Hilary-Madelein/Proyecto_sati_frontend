@@ -5,8 +5,8 @@ import { AlertTriangleIcon, DownloadIcon, WavesIcon } from "@/components/ui/icon
 import { formatHour } from "@/lib/format";
 import { satiClientGet } from "@/lib/api/sati-client";
 import { STATION_HOURLY_BAR_COLOR } from "../../constants";
-import { forecastLevel, stationForecast } from "../../galapagos-forecast";
-import { CRITICAL_REFERENCE_MM, SCENARIO_LABELS, criticalMm, downloadGalapagosReport, eventPeak3h, triggerText, SANTA_CRUZ_NETWORK_RULE, type SantaCruzNetwork, stormForecast, stormHourTime, stormMass, stormPercent, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading } from "../../galapagos-report";
+import { forecastLevel, santaCruzBasinForecast, stationForecast } from "../../galapagos-forecast";
+import { BASIN_TEXT, type BasinRain, CASCADA_CURVES, SCENARIO_LABELS, criticalMm, curveMm, downloadGalapagosReport, eventPeak3h, triggerText, SANTA_CRUZ_NETWORK_RULE, type SantaCruzNetwork, stormForecast, stormHourTime, stormMass, stormPercent, eventSummary, forecastCurve, forecastHours, formatSeaLevel, recordHourLabel, type GalapagosScenario, type RainEvent, type RainForecast, type SeaReading, type SoilMoisture, soilText } from "../../galapagos-report";
 import type { WeatherStationHour } from "../../types";
 
 /**
@@ -46,6 +46,8 @@ interface GalapagosStationRain {
   twoDays?: { hour: number; accumulatedMm: number; mm?: number; time?: string }[];
   /** El evento de lluvia que se acumula (termina tras 3 horas sin lluvia); null si no ha llovido desde ayer. */
   event?: RainEvent | null;
+  /** El suelo antes de la tormenta (o ahora), por la lluvia de los 5 días previos en la cuenca. */
+  soil?: SoilMoisture | null;
   /** Los dos límites de la estación, sacados de su propio registro. */
   limits?: GalapagosLimit[];
   /** El mar ahora (mareógrafo de Santa Cruz); null si no hay dato reciente. */
@@ -108,6 +110,8 @@ interface GalapagosRainSnapshot {
   highSeaM?: number;
   /** Santa Cruz: los motivos de la alerta y la estación que manda en cada zona. */
   santaCruz?: SantaCruzNetwork;
+  /** La lluvia promedio de la cuenca de La Cascada. */
+  basin?: BasinRain | null;
 }
 
 const WIDTH = 248;
@@ -301,7 +305,7 @@ export function GalapagosStationDetails({
       <div>
         <p className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Umbral de inundación de La Cascada</p>
         <p className="text-[10px] text-slate-500">{station.island === "Santa Cruz" ? "" : "Curva de Santa Cruz. "}Referencia; no cambia la alerta</p>
-        <CriticalCurveChart station={station} />
+        <CriticalCurveChart station={station} stations={snapshot.stations} basin={station.zone ? snapshot.basin : null} />
       </div>
 
       {station.forecast && station.forecast.hours.length > 0 && (
@@ -324,7 +328,7 @@ export function GalapagosStationDetails({
         </div>
       )}
 
-      <ReportButton station={station} />
+      <ReportButton station={station} snapshot={snapshot} />
     </div>
   );
 }
@@ -594,7 +598,7 @@ export function FineBars({ bins, minutes, island }: { bins: { time: string; mm: 
 }
 
 /** Descarga el reporte del día: la lluvia de ayer y hoy frente a los dos límites, como imagen. */
-function ReportButton({ station }: { station: GalapagosStationRain }) {
+function ReportButton({ station, snapshot }: { station: GalapagosStationRain; snapshot: GalapagosRainSnapshot }) {
   const [status, setStatus] = useState<"idle" | "working" | "error">("idle");
   const upper = station.limits?.find((item) => item.key === "upper");
   const lower = station.limits?.find((item) => item.key === "lower");
@@ -605,10 +609,15 @@ function ReportButton({ station }: { station: GalapagosStationRain }) {
     setStatus("working");
     // La estación al momento de descargar; si el servidor no responde, lo que ya muestra el popup.
     satiClientGet<GalapagosRainSnapshot>("/galapagos-rain", { fresh: 1 })
-      .then((snapshot) => ({ latest: snapshot.stations.find((item) => item.code === station.code) ?? station, trigger: triggerText(snapshot.santaCruz, station.code) }))
-      .catch(() => ({ latest: station, trigger: null }))
-      .then(async ({ latest, trigger }) => ({ latest, trigger, forecast: latest.twoDays?.length ? ((await stationForecast(latest)) ?? station.forecast) : station.forecast }))
-      .then(({ latest, trigger, forecast }) =>
+      .then((snapshot) => ({ latest: snapshot.stations.find((item) => item.code === station.code) ?? station, trigger: triggerText(snapshot.santaCruz, station.code), all: snapshot }))
+      .catch(() => ({ latest: station, trigger: null, all: snapshot }))
+      .then(async ({ latest, trigger, all }) => ({
+        latest,
+        trigger,
+        basin: latest.zone && all.basin ? { ...all.basin, forecast: await santaCruzBasinForecast(all.stations) } : null,
+        forecast: latest.twoDays?.length ? ((await stationForecast(latest)) ?? station.forecast) : station.forecast,
+      }))
+      .then(({ latest, trigger, forecast, basin }) =>
         downloadGalapagosReport({
           code: latest.code,
           island: latest.island,
@@ -619,6 +628,8 @@ function ReportButton({ station }: { station: GalapagosStationRain }) {
           reason: latest.zone && latest.level !== "normal" ? (trigger ?? latest.reason) : latest.zone ? null : latest.reason,
           now: latest.twoDays?.length ? latest.twoDays : now,
           event: latest.twoDays?.length ? latest.event : station.event,
+          soil: latest.soil,
+          basin,
           upper: latest.limits?.find((item) => item.key === "upper") ?? upper,
           lower: latest.limits?.find((item) => item.key === "lower") ?? lower,
           sea: latest.sea,
@@ -1009,39 +1020,55 @@ function TwoDayChart({ station, now, upper, lower }: { station: GalapagosStation
 const DURATION = { height: 124, top: 8, right: 30, bottom: 18, left: 6, hours: 24, ticks: [3, 6, 12, 24] };
 
 /**
- * El umbral de inundación de La Cascada: la curva de umbral (rojo) y lo acumulado de la tormenta
- * desde su inicio (morado). Se cruza cuando lo acumulado alcanza la curva.
+ * El umbral de inundación de La Cascada: las tres curvas (agua a los pies, a la cintura y al cuello)
+ * y lo acumulado de la tormenta desde su inicio (morado). Manda la curva más alta que alcanzó.
  */
-function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
+function CriticalCurveChart({ station: own, stations, basin }: { station: GalapagosStationRain; stations: GalapagosStationRain[]; basin?: BasinRain | null }) {
+  const [basinAhead, setBasinAhead] = useState<RainForecast | null>(null);
+  useEffect(() => {
+    if (!basin) return;
+    let active = true;
+    void santaCruzBasinForecast(stations).then((forecast) => active && setBasinAhead(forecast));
+    return () => {
+      active = false;
+    };
+  }, [basin, stations]);
+  // En Santa Cruz, la lluvia es la de la cuenca: con ella se ajustaron las curvas, y una sola estación da cruces falsos.
+  const station = basin ? { twoDays: basin.points, event: basin.event, soil: basin.soil, forecast: basinAhead } : own;
   const { height, top, right, bottom, left } = DURATION;
   const points = (station.twoDays ?? []).filter((point): point is { hour: number; accumulatedMm: number; mm: number; time: string } => point.mm != null && Boolean(point.time));
-  const storm = stormMass(points, station.event);
+  const soil = station.soil?.state ?? "normal";
+  const reference = Math.round(criticalMm(1, soil));
+  const storm = stormMass(points, station.event, soil);
   const ahead = stormForecast(storm, station.forecast);
   const hours = storm?.mass.length ?? 0;
   const span = Math.max(24, Math.ceil((hours + 1) / 6) * 6, Math.ceil((ahead.at(-1)?.hour ?? 0) / 6) * 6);
-  const max = Math.max(criticalMm(span), ahead.at(-1)?.mm ?? 0, ...(storm?.mass ?? [])) * 1.12;
+  const max = Math.max(curveMm(CASCADA_CURVES[2], span, soil), ahead.at(-1)?.mm ?? 0, ...(storm?.mass ?? [])) * 1.12;
   const plotRight = WIDTH - right;
   const baseline = height - bottom;
   const x = (hour: number) => left + (hour / span) * (plotRight - left);
   const y = (mm: number) => top + (1 - mm / max) * (baseline - top);
-  const curve = Array.from({ length: span * 4 + 1 }, (_, index) => `${x(index / 4)},${y(criticalMm(index / 4))}`).join(" ");
   const percent = stormPercent(storm);
   const ticks = span > 36 ? [0, 12, 24, 36, 48, 60, 72].filter((hour) => hour <= span) : [0, 6, 12, 18, 24, 30, 36].filter((hour) => hour <= span);
-  const cross = storm?.cross ?? null;
+  const reached = storm?.crosses.at(-1) ?? null;
 
   return (
     <>
-      <svg viewBox={`0 0 ${WIDTH} ${height}`} className="mt-1 w-full" role="img" aria-label={`Umbral de inundación de La Cascada: ${percent} %.`}>
+      <svg viewBox={`0 0 ${WIDTH} ${height}`} className="mt-1 w-full" role="img" aria-label={reached ? `La Cascada: cruzó la curva de ${reached.curve.label.toLowerCase()}.` : `La Cascada: ${percent} % de la primera curva.`}>
         <line x1={left} x2={plotRight} y1={baseline} y2={baseline} stroke={COLORS.grid} />
-        <line x1={left} x2={plotRight} y1={y(CRITICAL_REFERENCE_MM)} y2={y(CRITICAL_REFERENCE_MM)} stroke="#9ca3af" strokeWidth={0.75} strokeDasharray="3 3" />
-        <text x={plotRight + 3} y={y(CRITICAL_REFERENCE_MM) + 3} fill="#9ca3af" fontSize={8}>
-          {CRITICAL_REFERENCE_MM} ref.
+        <line x1={left} x2={plotRight} y1={y(reference)} y2={y(reference)} stroke="#9ca3af" strokeWidth={0.75} strokeDasharray="3 3" />
+        <text x={plotRight + 3} y={y(reference) + 3} fill="#9ca3af" fontSize={8}>
+          {reference} ref.
         </text>
-        <polyline points={curve} fill="none" stroke={COLORS.upper} strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" />
+        {CASCADA_CURVES.map((curve) => (
+          <polyline key={curve.key} points={Array.from({ length: span * 4 + 1 }, (_, index) => `${x(index / 4)},${y(curveMm(curve, index / 4, soil))}`).join(" ")} fill="none" stroke={curve.color} strokeWidth={1.5} strokeDasharray="4 3" strokeLinejoin="round" />
+        ))}
         {storm && (
           <>
             <polyline points={[`${x(0)},${y(0)}`, ...storm.mass.map((mm, index) => `${x(index + 1)},${y(mm)}`)].join(" ")} fill="none" stroke="#7c3aed" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-            {cross && <circle cx={x(cross.hour)} cy={y(cross.mm)} r={5} fill="none" stroke={COLORS.upper} strokeWidth={1.2} />}
+            {storm.crosses.map(({ curve, hour, mm }, index) => (
+              <circle key={curve.key} cx={x(hour)} cy={y(mm)} r={3.5 + index * 2} fill="none" stroke={curve.color} strokeWidth={1.2} />
+            ))}
           </>
         )}
         {ahead.length > 0 && <polyline points={ahead.map((point) => `${x(point.hour)},${y(point.mm)}`).join(" ")} fill="none" stroke={COLORS.forecast} strokeWidth={2.2} strokeDasharray="2 3" strokeLinecap="round" />}
@@ -1057,22 +1084,26 @@ function CriticalCurveChart({ station }: { station: GalapagosStationRain }) {
       <p className="text-center text-[10px] text-slate-500">{storm ? `Horas desde que empezó la tormenta (${recordHourLabel(storm.startTime)})` : ahead.length > 0 ? "Horas desde ahora" : "Horas desde que empezó la tormenta"}</p>
 
       <ul className="mt-1 space-y-0.5 text-[11px] text-slate-600">
-        <Key color={COLORS.upper} dashed>
-          Curva de umbral
-        </Key>
+        {[...CASCADA_CURVES].reverse().map((curve) => (
+          <Key key={curve.key} color={curve.color} dashed>
+            {curve.label}
+          </Key>
+        ))}
         <Key color="#7c3aed" height={2}>
-          Acumulado de la tormenta{storm ? <> desde las {recordHourLabel(storm.startTime)}: <strong className="text-slate-900 tabular-nums">{formatMm(station.event?.totalMm ?? storm.mass.at(-1) ?? 0)} mm</strong>{cross ? "" : ` (${percent} % de los ${Math.round(criticalMm(storm.mass.length))} mm que harían falta)`}</> : ""}
+          Acumulado de la tormenta{storm ? <> desde las {recordHourLabel(storm.startTime)}: <strong className="text-slate-900 tabular-nums">{formatMm(station.event?.totalMm ?? storm.mass.at(-1) ?? 0)} mm</strong>{reached ? "" : ` (${percent} % de los ${Math.round(criticalMm(storm.mass.length, soil))} mm con que se desborda)`}</> : ""}
         </Key>
         {ahead.length > 0 && (
           <Key color={COLORS.forecast} dashed>
             Pronóstico: <strong className="text-slate-900 tabular-nums">~{Math.round(ahead.at(-1)!.mm)} mm</strong>
           </Key>
         )}
-        {cross && storm && (
-          <li className="font-semibold text-red-700">
-            Cruzó el umbral a las {recordHourLabel(stormHourTime(storm, cross.hour))}: {formatMm(cross.mm)} mm acumulados en {cross.hour} h
+        {reached && storm && (
+          <li className="font-semibold" style={{ color: reached.curve.color }}>
+            Cruzó «{reached.curve.label.toLowerCase()}» a las {recordHourLabel(stormHourTime(storm, reached.hour))}: {formatMm(reached.mm)} mm acumulados en {reached.hour} h
           </li>
         )}
+        <li className="font-semibold">{soilText(station.soil)}</li>
+        {basin && <li>{BASIN_TEXT}</li>}
         {!storm && <li>Sin tormenta en curso</li>}
       </ul>
     </>

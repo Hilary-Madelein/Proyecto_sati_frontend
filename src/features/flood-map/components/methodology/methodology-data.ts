@@ -10,6 +10,8 @@
  * e hidrogramas_eventos_espacial_5min.csv).
  */
 
+import type { SoilState } from "../../galapagos-report";
+
 export type EventId = "30oct" | "21nov" | "16dic";
 
 export interface RainSeries {
@@ -25,6 +27,8 @@ export interface RainEvent {
   id: EventId;
   label: string;
   series: [RainSeries, RainSeries];
+  /** El suelo antes de la tormenta: 38, 194 y 63 mm en los 5 días previos en la cuenca. */
+  soil: SoilState;
   /** Lo que pasó de verdad. */
   observed: string;
   flooded: boolean;
@@ -34,6 +38,7 @@ export const RAIN_EVENTS: RainEvent[] = [
   {
     id: "30oct",
     label: "30 de octubre",
+    soil: "normal",
     series: [
       { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 10, 30, 14], mm: [8.7, 28.7, 14.0, 9.6, 13.0, 46.4, 63.0, 50.3, 40.1, 18.1, 14.2, 21.8, 18.1, 6.6, 4.8, 3.0] },
       { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 10, 30, 16], mm: [19.1, 18.0, 1.8, 2.2, 7.4, 0.3, 29.2, 26.1, 36.8, 34.9, 13.8, 1.6] },
@@ -44,6 +49,7 @@ export const RAIN_EVENTS: RainEvent[] = [
   {
     id: "21nov",
     label: "21 de noviembre",
+    soil: "wet",
     series: [
       { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 11, 20, 20], mm: [4.6, 5.1, 5.8, 2.8, 0.0, 36.8, 36.1, 18.0, 16.0, 3.8, 3.3, 7.2, 21.5, 20.4, 6.2, 4.1, 1.8, 0.0, 0.0, 2.5] },
       { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 11, 20, 19], mm: [2.3, 4.3, 2.0, 8.4, 0.0, 1.5, 0.0, 24.9, 29.7, 37.3, 12.5, 10.4, 23.6, 43.2, 15.0, 3.8, 3.1, 0.2, 0.0, 2.8, 5.5] },
@@ -54,6 +60,7 @@ export const RAIN_EVENTS: RainEvent[] = [
   {
     id: "16dic",
     label: "16 de diciembre",
+    soil: "wet",
     series: [
       { name: "Miconia (parte alta)", color: "#1d4ed8", start: [2026, 12, 16, 7], mm: [2.0, 1.0, 3.1, 1.0, 0.0, 6.1, 57.9, 8.7, 14.9, 7.4, 0.8, 0.2, 0.8, 6.3, 8.7, 2.0] },
       { name: "Puerto Ayora (parte baja)", color: "#7c3aed", start: [2026, 12, 16, 5], mm: [1.2, 5.7, 9.6, 5.4, 2.1, 1.4, 0.0, 0.0, 0.1, 0.7, 12.1, 6.3, 3.3, 0.1, 1.0, 7.6, 1.1] },
