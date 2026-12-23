@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { IconTile } from "@/components/ui/IconTile";
 import { ChevronDownIcon, CloseIcon, CloudRainIcon, MaximizeIcon } from "@/components/ui/icons";
 import { cn } from "@/lib/cn";
-import { LiveAlertVisual } from "./LiveAlertVisual";
 import { MODEL_OVERFLOW } from "./methodology-data";
+import { OperationVisual } from "./OperationVisual";
 import { AlertMethodVisual, CurveRaceVisual, IslandVisual, SimulationVisual } from "./visuals";
 
 interface MethodologyDialogProps {
@@ -15,7 +15,7 @@ interface MethodologyDialogProps {
 
 /**
  * Ventana para el público: la inundación de La Cascada, en diapositivas: qué ocurre, cómo se simula, cómo se
- * obtiene la curva, las tormentas y la lluvia de ahora con su pronóstico. Se lee hacia abajo o, con «Ver como presentación», una a una en pantalla
+ * obtiene la curva, las tormentas y un ejemplo de lo observado con el pronóstico. Se lee hacia abajo o, con «Ver como presentación», una a una en pantalla
  * completa (flechas, espacio o los botones; Esc sale). Las curvas son `CASCADA_CURVES`, las mismas de los gráficos
  * de las estaciones. Gráficos en visuals.tsx, datos en methodology-data.ts y videos en public/videos/galapagos.
  */
@@ -229,6 +229,6 @@ const SLIDES: Slide[] = [
   {
     kicker: "La lluvia frente a las curvas",
     title: "SATI en operación: Santa Cruz",
-    body: (_big, active) => <LiveAlertVisual active={active} />,
+    body: (_big, active) => <OperationVisual active={active} />,
   },
 ];

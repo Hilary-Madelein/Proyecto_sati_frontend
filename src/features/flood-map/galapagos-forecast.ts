@@ -1,4 +1,4 @@
-import { basinForecast, forecastHours, type RainForecast } from "./galapagos-report";
+import { basinForecast, type RainForecast } from "./galapagos-report";
 
 /*
  * El pronóstico de 24 horas de las estaciones de Galápagos, pedido desde el navegador.
@@ -173,28 +173,12 @@ export async function stationForecast(station: ForecastStation): Promise<RainFor
   return value;
 }
 
-/** Los extremos del rango del pronóstico. */
-export type ForecastBound = "lowMm" | "highMm";
-
-/** El pronóstico llevado a un extremo de su rango (el que se muestra en el popup): cada hora, en la misma proporción. */
-function atBound(forecast: RainForecast, bound: ForecastBound): RainForecast {
-  const hours = forecastHours(forecast);
-  const middle = hours.reduce((sum, hour) => sum + hour.mm, 0);
-  const total = forecast.expected?.[bound] ?? forecast[bound];
-  const scaled = hours.map(({ time, mm }) => {
-    const value = middle > 0 ? (mm * total) / middle : total / hours.length;
-    return { time, mm: value, lowMm: value, highMm: value };
-  });
-  return { ...forecast, hours: scaled, totalMm: total, lowMm: total, highMm: total, expected: null };
-}
-
-/** El pronóstico de la cuenca de La Cascada (o un extremo de su rango, con `bound`), con el promedio de Miconia y El Manzanillo (o el que haya) y el de Puerto Ayora; null si falta alguno. */
-export async function santaCruzBasinForecast(stations: readonly ForecastStation[], bound?: ForecastBound): Promise<RainForecast | null> {
+/** El pronóstico de la cuenca de La Cascada, con el promedio de Miconia y El Manzanillo (o el que haya) y el de Puerto Ayora; null si falta alguno. */
+export async function santaCruzBasinForecast(stations: readonly ForecastStation[]): Promise<RainForecast | null> {
   const first = (codes: string[]) => codes.map((code) => stations.find((station) => station.code === code && station.lat != null && station.lng != null)).find(Boolean);
   const of = async (codes: string[]) => {
     const station = first(codes);
-    const forecast = station ? await stationForecast(station) : null;
-    return forecast && bound ? atBound(forecast, bound) : forecast;
+    return station ? stationForecast(station) : null;
   };
   const [miconia, manzanillo, low] = await Promise.all([of(["AW-MICONIA"]), of(["AW-MANZANILLO"]), of(["AW-EPMAPASC", "M0191"])]);
   return basinForecast(basinForecast(miconia, manzanillo, 0.5) ?? miconia ?? manzanillo, low);
