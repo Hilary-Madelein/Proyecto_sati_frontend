@@ -133,7 +133,7 @@ function Presentation({ onExit }: { onExit: () => void }) {
         </div>
       </div>
       <footer className="flex items-center gap-3 border-t border-slate-200/70 bg-white/70 px-4 py-2.5 backdrop-blur sm:px-8">
-        <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase max-sm:hidden">SATI · Alerta de lluvia en Galápagos</span>
+        <span className="text-xs font-semibold tracking-wider text-slate-500 uppercase max-sm:hidden">SAT · Alerta de lluvia en Galápagos</span>
         <div className="mx-auto flex items-center gap-1.5 sm:mx-0 sm:ml-auto">
           {SLIDES.map((slide, i) => (
             <button
@@ -228,7 +228,7 @@ const SLIDES: Slide[] = [
   },
   {
     kicker: "La lluvia frente a las curvas",
-    title: "SATI en operación: Santa Cruz",
+    title: "SAT en operación: Santa Cruz",
     body: (_big, active) => <OperationVisual active={active} />,
   },
 ];
