@@ -2,12 +2,13 @@
 
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ResponsivePanel } from "@/components/shared/ResponsivePanel";
 import { FloatingButton } from "@/components/ui/FloatingButton";
 import { IconTile } from "@/components/ui/IconTile";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { AlertTriangleIcon, CircleDotIcon, CloudRainIcon, HistoryIcon, LayersIcon } from "@/components/ui/icons";
+import { SatLoginDialog } from "@/features/sat-access/SatLoginDialog";
 import { cn } from "@/lib/cn";
 import { formatDateTime } from "@/lib/format";
 import {
@@ -76,7 +77,6 @@ import { SeaTemperatureLegend } from "./map/SeaTemperatureLegend";
 import { ParishAlertPanel } from "./panels/ParishAlertPanel";
 import { RoadClosuresPanel } from "./panels/RoadClosuresPanel";
 import { ActionsTimelineDialog } from "./timeline/ActionsTimelineDialog";
-import { MethodologyDialog } from "./methodology/MethodologyDialog";
 import { EventsPerDayWidget } from "./panels/EventsPerDayWidget";
 import { CriticalEventsPanel, EventsExpandButton } from "./panels/CriticalEventsPanel";
 import { RISK_COMPONENT_ICONS, RiskComponentBar } from "./navigation/RiskComponentBar";
@@ -105,6 +105,9 @@ const FloodMap = dynamic(() => import("./map/FloodMap"), {
     </div>
   ),
 });
+
+// El SAT de Santa Cruz (presentación de La Cascada): su código solo se descarga después de entrar.
+const MethodologyDialog = dynamic(() => import("./methodology/MethodologyDialog").then((module) => module.MethodologyDialog), { ssr: false });
 
 type PanelId = "layers" | "events";
 
@@ -149,7 +152,7 @@ const SUMMARY_LAYERS: Record<Exclude<SummaryTarget, "events" | "closures" | "ana
   "road-events": "road-adverse-events",
 };
 
-export function FloodMonitor({ data }: { data: FloodMapData }) {
+export function FloodMonitor({ data, satUnlocked: satUnlockedOnLoad = false }: { data: FloodMapData; satUnlocked?: boolean }) {
   const router = useRouter();
   // Lluvia pronosticada (WRF), un día a la vez
   const [forecastDay, setForecastDay] = useState<ForecastDay>(() => initialForecastDay(data.rain));
@@ -193,6 +196,15 @@ export function FloodMonitor({ data }: { data: FloodMapData }) {
   // acción que se ubica en ella al abrirla desde su ficha en el mapa.
   const [showTimeline, setShowTimeline] = useState(false);
   const [showMethodology, setShowMethodology] = useState(false);
+  // El SAT de Santa Cruz pide el usuario y la contraseña genéricos (ver features/sat-access).
+  const [satUnlocked, setSatUnlocked] = useState(satUnlockedOnLoad);
+  const [showSatLogin, setShowSatLogin] = useState(false);
+  const openSat = () => (satUnlocked ? setShowMethodology(true) : setShowSatLogin(true));
+  const onSatUnlocked = useCallback(() => {
+    setSatUnlocked(true);
+    setShowSatLogin(false);
+    setShowMethodology(true);
+  }, []);
   const [timelineFocus, setTimelineFocus] = useState<string | null>(null);
   const openTimeline = (focusKey: string | null = null) => {
     setTimelineFocus(focusKey);
@@ -800,7 +812,7 @@ export function FloodMonitor({ data }: { data: FloodMapData }) {
 
   return (
     <div className="flex size-full flex-col">
-      <RiskComponentBar value={riskTab} onSelect={selectRiskComponent} activeCounts={activeCounts} onOpenTimeline={() => openTimeline()} onOpenMethodology={() => setShowMethodology(true)} />
+      <RiskComponentBar value={riskTab} onSelect={selectRiskComponent} activeCounts={activeCounts} onOpenTimeline={() => openTimeline()} onOpenMethodology={openSat} />
       {/* El mapa y todo lo que flota sobre él se ubican respecto de esta área, debajo de la barra. */}
       {/* El resumen, a un lado del mapa: desplegado, en pantallas grandes corre el mapa (no lo tapa). */}
       <div className="flex min-h-0 flex-1">
@@ -1233,7 +1245,9 @@ export function FloodMonitor({ data }: { data: FloodMapData }) {
           focusKey={timelineFocus}
         />
 
-        <MethodologyDialog open={showMethodology} onClose={() => setShowMethodology(false)} />
+        <SatLoginDialog open={showSatLogin} onClose={() => setShowSatLogin(false)} onUnlocked={onSatUnlocked} />
+        {/* Solo se descarga (y se ve) después de entrar al SAT. */}
+        {satUnlocked && <MethodologyDialog open={showMethodology} onClose={() => setShowMethodology(false)} />}
 
         {/*
           Eventos por día (plegado al inicio), a todo lo ancho de su franja.
@@ -1291,7 +1305,7 @@ export function FloodMonitor({ data }: { data: FloodMapData }) {
               Acciones
             </MobileBarButton>
             <span aria-hidden="true" className="my-1.5 w-px bg-slate-200" />
-            <MobileBarButton onClick={() => setShowMethodology(true)}>
+            <MobileBarButton onClick={openSat}>
               <CloudRainIcon className="size-4 text-sky-700" />
               SAT
             </MobileBarButton>
