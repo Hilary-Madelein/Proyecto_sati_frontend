@@ -5,13 +5,13 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
  * contraseña genéricos que se entregan a las personas autorizadas. Viven en el servidor
  * (SAT_ACCESS_USER y SAT_ACCESS_PASSWORD), nunca en el código que baja al navegador.
  *
- * Al entrar se guarda una cookie httpOnly firmada con esas credenciales: si se cambia la
- * contraseña, todas las cookies anteriores dejan de valer. Sin las variables, el SAT queda
- * cerrado para todos.
+ * Al entrar se guarda una cookie httpOnly firmada con esas credenciales, que dura hasta
+ * cerrar el navegador: si se cambia la contraseña, todas las anteriores dejan de valer. Sin
+ * las variables, el SAT queda cerrado para todos.
  */
 
 export const SAT_COOKIE = "sati_sat";
-/** Cuánto dura el acceso antes de pedir otra vez la contraseña. */
+/** Tope del acceso aunque el navegador siga abierto (o restaure la sesión al reabrirse). */
 export const SAT_SESSION_HOURS = 12;
 
 export function satCredentials(): { user: string; password: string } | null {

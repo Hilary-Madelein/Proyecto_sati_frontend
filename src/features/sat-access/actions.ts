@@ -42,13 +42,14 @@ export async function unlockSat(_previous: SatLoginState, formData: FormData): P
   }
 
   failures.delete(ip);
+  // Cookie de sesión (sin fecha): el navegador la borra al cerrarse. La firma igual vence a las
+  // SAT_SESSION_HOURS, por si el navegador restaura la sesión al reabrirse.
   const expiresAt = Date.now() + SAT_SESSION_HOURS * 3_600_000;
   (await cookies()).set(SAT_COOKIE, satToken(expiresAt)!, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    expires: new Date(expiresAt),
   });
   return { ok: true };
 }
